@@ -20,6 +20,35 @@
    recovers first, the retries stop: fix the target and finish the switch by hand, or fail
    back.
 
+## What to do for each cause
+`/health/couchbase` gives `cause`, `causeHost` and `causeDetail`. The log line starts with
+`Cannot use primary` or `Cannot use secondary`.
+
+| Cause | Status | Action |
+|---|---|---|
+| `dns` | `DOWN` | Check the name in the connection string and the cluster DNS. |
+| `refused` | `DOWN` | The host answers, the port is closed. Check the Couchbase process on `causeHost`. |
+| `timeout` | `DOWN` | Check the node, the network path and the firewall rules. |
+| `tls` | `UNKNOWN` | Check the CA (`tls.caCert`), the certificate expiry and the host names in the certificate. Restart the observer after a CA change. |
+| `auth` | `UNKNOWN` | Compare the login in Couchbase and in the Secret or file. A corrected file applies without a restart. |
+| `bucket` | `DOWN` | Check that the bucket exists and that the user has `data_reader` on it. |
+| `other` | `DOWN` | Read `causeDetail`, then set the log level to `debug` for the SDK messages. |
+
+**`UNKNOWN` on the primary**: the cluster is alive and rejects the observer, so the
+observer cannot see an outage and does not switch. Fix it as soon as possible. Until then,
+decide on a switch by hand.
+
+**`UNKNOWN` or `DOWN` on the secondary** (`ObserverSecondaryNotReady`): no switch is
+possible. Fix it before the primary has a problem.
+
+**`ObserverTargetBehind`**: some applications use the secondary and some still use the
+primary.
+1. Read `kind`, `target_namespace` and `target_name` in the alert, and the `Actuation failed`
+   log line. The usual reasons are a missing RoleBinding and a wrong name.
+2. Fix it. While the primary is `DOWN`, the observer finishes the switch on the next check.
+3. If the primary is healthy again, the observer does not retry. Move the target by hand, or
+   fail back the targets that moved. Then restart the observer.
+
 ## Manual failback (operator-driven — never automatic)
 After the primary recovers to healthy:
 

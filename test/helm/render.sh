@@ -181,6 +181,14 @@ hasnot "$OBSERVE" 'kind: RoleBinding' "observe only needs no RBAC"
 hasnot "$OBSERVE" '--configmap' "observe only patches nothing"
 hasnot "$OBSERVE" '--actuators' "observe only passes no actuator flag"
 
+WEBHOOK_EXAMPLE="$(helm template observer "$CHART" --namespace default \
+  --values "$CHART/values-examples/webhook.yaml")"
+has "$WEBHOOK_EXAMPLE" '--actuators=webhook'
+has "$WEBHOOK_EXAMPLE" '--webhook-header-file='
+hasnot "$WEBHOOK_EXAMPLE" '--webhook-pass-file' "a token-only webhook has no basic-auth files"
+hasnot "$WEBHOOK_EXAMPLE" 'kind: Secret' "the example keeps every credential in existing Secrets"
+hasnot "$WEBHOOK_EXAMPLE" 'kind: RoleBinding' "webhook only needs no RBAC"
+
 # Step 6: monitoring objects, both off by default because they need CRDs.
 hasnot "$DEFAULT" 'kind: PrometheusRule' "PrometheusRule needs a CRD, keep it opt in"
 hasnot "$DEFAULT" 'kind: ServiceMonitor' "ServiceMonitor needs a CRD, keep it opt in"
