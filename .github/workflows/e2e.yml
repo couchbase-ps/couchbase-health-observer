@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
           cache: true
       # install_only: the script creates its own named kind cluster, so we only
       # want the kind + kubectl binaries, not kind-action's default cluster.
