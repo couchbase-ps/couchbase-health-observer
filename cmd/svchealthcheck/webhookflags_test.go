@@ -1,30 +1,31 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/creds"
 	"github.com/couchbaselabs/couchbase-health-observer/pkg/notify"
 )
 
-func TestResolveCredPrefersFlag(t *testing.T) {
-	t.Setenv("WEBHOOK_PASS", "from-env")
-	if got := resolveCred("from-flag", "WEBHOOK_PASS"); got != "from-flag" {
-		t.Errorf("resolveCred = %q, want the flag value to win", got)
+func headerValue(t *testing.T, s creds.Spec) *creds.Value {
+	t.Helper()
+	v, err := creds.Resolve(s)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := resolveCred("", "WEBHOOK_PASS"); got != "from-env" {
-		t.Errorf("resolveCred = %q, want the env value when the flag is empty", got)
-	}
-	if got := resolveCred("", "WEBHOOK_UNSET_FOR_TEST"); got != "" {
-		t.Errorf("resolveCred = %q, want empty when neither is set", got)
-	}
+	return v
 }
 
 func TestResolveHeaders(t *testing.T) {
 	t.Setenv("WEBHOOK_HEADER", "PRIVATE-TOKEN: glpat-env\nX-Source: observer")
+	env := headerValue(t, creds.Spec{Name: "webhook headers", Env: "WEBHOOK_HEADER"})
 
 	// No flags: the env supplies both headers, one per line.
-	got, err := resolveHeaders(nil, "WEBHOOK_HEADER")
+	got, err := resolveHeaders(nil, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestResolveHeaders(t *testing.T) {
 	}
 
 	// Any flag replaces the env value outright; it does not merge.
-	got, err = resolveHeaders([]string{"X-Only: 1"}, "WEBHOOK_HEADER")
+	got, err = resolveHeaders([]string{"X-Only: 1"}, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,8 +42,26 @@ func TestResolveHeaders(t *testing.T) {
 		t.Fatalf("resolveHeaders with a flag = %+v, want only the flag header", got)
 	}
 
-	if _, err := resolveHeaders([]string{"broken"}, "WEBHOOK_HEADER"); err == nil {
+	if _, err := resolveHeaders([]string{"broken"}, env); err == nil {
 		t.Error("resolveHeaders with a malformed flag = nil error, want an error")
+	}
+}
+
+func TestResolveHeadersFromFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "headers")
+	if err := os.WriteFile(p, []byte("PRIVATE-TOKEN: glpat-file\nX-Source: observer\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := headerValue(t, creds.Spec{Name: "webhook headers", File: p})
+	got, err := resolveHeaders(nil, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Value != "glpat-file" || got[1].Key != "X-Source" {
+		t.Fatalf("resolveHeaders from a file = %+v, want both headers", got)
+	}
+	if _, err := resolveHeaders([]string{"X-Only: 1"}, file); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Errorf("a flag next to a header file: err = %v, want a conflict", err)
 	}
 }
 

@@ -1,11 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/creds"
 	"github.com/couchbaselabs/couchbase-health-observer/pkg/notify"
 )
 
@@ -19,24 +20,18 @@ func (s *stringList) Set(v string) error {
 	return nil
 }
 
-// resolveCred returns the flag value, or the environment variable when the flag
-// is empty. The env path exists so a Kubernetes Secret can inject the credential
-// without a plaintext password sitting in the Deployment args.
-func resolveCred(flagVal, envKey string) string {
-	if flagVal != "" {
-		return flagVal
-	}
-	return os.Getenv(envKey)
-}
-
-// resolveHeaders parses the repeatable --webhook-header flag, falling back to a
-// newline-separated environment variable when no flag was given. A flag replaces
+// resolveHeaders parses the repeatable --webhook-header flag, falling back to v,
+// which holds one header per line from the environment or a file. A flag replaces
 // the environment value outright rather than merging with it, so the effective
-// header set is always visible in one place.
-func resolveHeaders(flagVals []string, envKey string) ([]notify.Header, error) {
+// header set is always visible in one place. Next to a file it is an error, like
+// every other credential.
+func resolveHeaders(flagVals []string, v *creds.Value) ([]notify.Header, error) {
+	if len(flagVals) > 0 && v.Source() == "file" {
+		return nil, errors.New("webhook headers: set a value or a file, not both")
+	}
 	raw := flagVals
 	if len(raw) == 0 {
-		for _, line := range strings.Split(os.Getenv(envKey), "\n") {
+		for _, line := range strings.Split(v.Get(), "\n") {
 			if strings.TrimSpace(line) != "" {
 				raw = append(raw, line)
 			}
