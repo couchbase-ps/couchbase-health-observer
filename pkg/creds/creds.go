@@ -61,6 +61,24 @@ func (v *Value) Get() string { return v.val }
 // Source reports where the value came from: file, flag, env, default or none.
 func (v *Value) Source() string { return v.source }
 
+// Name is the label from the Spec, for messages.
+func (v *Value) Name() string { return v.name }
+
+// Reload reads the file again and reports whether the value changed. A missing or
+// empty file is an error and keeps the last good value: secret managers replace
+// files, and a login must survive that moment. Without a file it does nothing.
+func (v *Value) Reload() (changed bool, err error) {
+	if v.path == "" {
+		return false, nil
+	}
+	val, err := readFile(v.path)
+	if err != nil || val == v.val {
+		return false, err
+	}
+	v.val = val
+	return true, nil
+}
+
 // readFile drops ONE trailing line break, which most tools add. Everything else
 // is kept: a password may end in a space.
 func readFile(path string) (string, error) {

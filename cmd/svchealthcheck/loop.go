@@ -38,6 +38,7 @@ type loop struct {
 	cmRefs, depRefs    []actuator.Ref
 	failoverDelay      time.Duration
 	dryRun             bool
+	reload             *reloader // applies rotated credential files
 	hb                 *probes.Heartbeat
 	firstEval          *atomic.Bool // set true after the first health evaluation completes
 	log                *slog.Logger
@@ -71,6 +72,7 @@ func (l *loop) followSecondary() {
 
 func (l *loop) tick(ctx context.Context) {
 	l.hb.Tick()
+	l.reload.run()
 	cluster := l.current()
 	probeSet, _ := l.active.Probe(ctx)
 	rep := svchealth.Compute(probeSet, l.critical, l.now().UTC().Format(time.RFC3339))

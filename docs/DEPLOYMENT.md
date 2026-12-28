@@ -116,6 +116,17 @@ line break is ignored. A flag wins over the environment variable. A file next to
 one, a missing file or an empty file stops the observer at startup with a clear message.
 Use files on Kubernetes: the chart does, and its README covers HashiCorp Vault.
 
+**Rotation.** The observer reads the files again on every loop cycle and applies a change
+without a restart. Open Couchbase connections stay up, new ones use the new login. A
+missing or empty file keeps the last good value and logs a WARN every 60 s. Two limits:
+
+- Flags and environment variables are read once. Kubernetes cannot change the environment
+  of a running process.
+- A new CA certificate still needs a pod restart.
+
+Change the password in Couchbase and in the secret store close together. In between, a new
+connection can fail to log in. Kubernetes refreshes a mounted Secret about once a minute.
+
 Budget the webhook against the liveness window: a switching tick runs both probes and
 the delivery, so keep `2*probe-timeout + (retries+1)*webhook-timeout + backoff` under
 `3*interval` or the observer warns `webhook_window_tight` and risks a restart mid-outage.

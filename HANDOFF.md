@@ -2,6 +2,14 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: live credential reload (2026-12-28, #51)
+
+Poll loop moved `main()` -> `loop` type (`loop.go`, `tick`), unit-testable with fake clock +
+fake probers. `reloader` re-reads files each tick: `Cluster.SetAuthenticator` (retry until
+every cluster took it), webhook notifier fields (same goroutine, no lock). Bad file = last
+good value + WARN/60s. Observe-only has no loop yet, so no reload there until #55. kind
+scenario F: rotate Secret, kill memcached, expect UP, 0 restarts.
+
 ## v0.6.0: credentials from files (2026-12-28, #50)
 
 `pkg/creds` `Resolve(Spec) (*Value, error)`: flag > env > default, or file. File + value =

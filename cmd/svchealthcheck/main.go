@@ -99,6 +99,7 @@ func main() {
 	// failed after gocb.Connect, WaitUntilReady, the HTTP server start and the
 	// ConfigMap reconcile.
 	var webhookCreds credPair
+	var webhookHeaderValue *creds.Value
 	var webhookParsedHeaders []notify.Header
 	var webhookClient *http.Client
 	if acts.Webhook {
@@ -113,12 +114,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		headerValue, err := creds.Resolve(creds.Spec{Name: "webhook headers", Env: "WEBHOOK_HEADER", File: *webhookHeaderFile})
+		webhookHeaderValue, err = creds.Resolve(creds.Spec{Name: "webhook headers", Env: "WEBHOOK_HEADER", File: *webhookHeaderFile})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		webhookParsedHeaders, err = resolveHeaders(webhookHeaders, headerValue)
+		webhookParsedHeaders, err = resolveHeaders(webhookHeaders, webhookHeaderValue)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -292,6 +293,8 @@ func main() {
 		metrics.ActiveRegion.WithLabelValues(primaryRegion).Set(1)
 	}
 
+	login := &loginReload{pair: primaryCreds, clusters: []authSetter{cluster}}
+	reload := &reloader{logins: []*loginReload{login}, log: logger, now: time.Now}
 	primaryRef := clusterRef{Role: "primary", Disp: primaryDisp, Region: primaryRegion, Conn: *conn, Prober: prober}
 	secondaryRef := clusterRef{Role: "secondary", Disp: secondaryDisp, Region: secondaryRegion, Conn: *secondary}
 	if *secondary != "" {
@@ -299,6 +302,7 @@ func main() {
 			Authenticator:  primaryCreds.authenticator(),
 			SecurityConfig: sec,
 		}); err == nil {
+			login.clusters = append(login.clusters, sc)
 			sb := sc.Bucket(*bucket)
 			_ = sb.WaitUntilReady(5*time.Second, nil)
 			secondaryRef.Prober = &svchealth.GocbProber{Cluster: sc, Bucket: sb, Timeout: *probeTimeout}
@@ -322,11 +326,13 @@ func main() {
 		}
 		logger.Info("webhook_target", "url", notify.RedactURL(*webhookURL), "auth", authSummary(whUser, headers),
 			"verify", verify, "timeout", *webhookTimeout, "retries", *webhookRetries)
-		notifier = &notify.HTTP{
+		httpNotifier := &notify.HTTP{
 			URL: *webhookURL, User: whUser, Pass: webhookCreds.Pass.Get(),
 			Headers: headers, Client: client, Retries: *webhookRetries,
 			DryRun: *dryRun, Log: logger,
 		}
+		notifier = httpNotifier
+		reload.webhook = &webhookReload{notifier: httpNotifier, pair: webhookCreds, headers: webhookHeaderValue}
 	}
 
 	l := &loop{
@@ -336,7 +342,7 @@ func main() {
 		deps:   switchDeps{Act: act, Notifier: notifier, Log: logger},
 		cmRefs: cmRefs, depRefs: depRefs,
 		failoverDelay: *failoverDelay, dryRun: *dryRun,
-		hb: hb, firstEval: &firstEval,
+		reload: reload, hb: hb, firstEval: &firstEval,
 		log: logger, now: time.Now,
 	}
 	// An adopted already-switched state means the secondary is active, so probe
