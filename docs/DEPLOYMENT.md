@@ -90,9 +90,6 @@ cluster auto-failover timeout so absorbed single-node losses do not trigger a sw
 `ns/name` or bare name), `--config-key` (global, all ConfigMaps), `--deployments` (comma
 list, `ns/name` or bare name), `--dry-run`.
 
-`--mode` (`observe` / `active`) is **DEPRECATED** and goes away next release; it logs a
-WARN. `--mode=active` becomes `--actuators=k8s`, `--mode=observe` becomes no flag.
-
 The Kubernetes targets above (`--namespace`, `--configmap`, `--config-key`,
 `--deployments`) and the RBAC they need apply to the `k8s` actuator only. A
 webhook-only observer reads no ConfigMap and needs no ServiceAccount permissions.

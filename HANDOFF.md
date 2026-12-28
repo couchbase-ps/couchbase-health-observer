@@ -2,6 +2,12 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: remove `--mode` (2026-12-28, #49)
+
+`--mode` + `mode_deprecated` event gone. `parseActuators(list) (Actuators, error)`.
+`--actuators` only; empty = observe. Breaking: `--mode=active` -> `--actuators=k8s`.
+CI Go version now from `go.mod` (`go-version-file`).
+
 ## Non-root + restricted security context, OpenShift prep (2026-10-21, v0.5.1 candidate)
 
 Branch `harden/nonroot-openshift`. Image final stage `distroless/static-debian12:nonroot`

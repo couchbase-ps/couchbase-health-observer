@@ -109,9 +109,6 @@ func TestHumanCatalog(t *testing.T) {
 		{"webhook_window_tight", slog.LevelWarn, "webhook_window_tight",
 			[]any{"worst_case", "16s", "probe_budget", "4s", "webhook_budget", "12s", "window", "15s"},
 			"webhook", "Webhook budget tight: worst case 16s (2x probe-timeout 4s + webhook 12s) >= 3x interval 15s"},
-		{"mode_deprecated", slog.LevelWarn, "mode_deprecated",
-			[]any{"mode", "active", "replacement", "--actuators=k8s"},
-			"observer", "--mode is deprecated and goes away next release; use --actuators=k8s"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
