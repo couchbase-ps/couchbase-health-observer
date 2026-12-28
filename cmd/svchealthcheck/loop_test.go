@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/actuator"
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/metrics"
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/obslog"
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/probes"
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/state"
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/svchealth"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// fakeProber is a cluster whose health a test changes between ticks.
+type fakeProber struct {
+	up    atomic.Bool
+	calls atomic.Int32
+}
+
+func newFake(up bool) *fakeProber {
+	f := &fakeProber{}
+	f.up.Store(up)
+	return f
+}
+
+func (f *fakeProber) Probe(context.Context) ([]svchealth.Probe, error) {
+	f.calls.Add(1)
+	return []svchealth.Probe{{Service: "kv", Host: "10.0.0.1", OK: f.up.Load()}}, nil
+}
+
+// loopFixture is a loop on a fake clock, with its log captured.
+type loopFixture struct {
+	*loop
+	clock              time.Time
+	log                bytes.Buffer
+	primary, secondary *fakeProber
+	act                *actuator.Mock
+}
+
+func newLoopFixture(t *testing.T) *loopFixture {
+	t.Helper()
+	for _, v := range []*prometheus.GaugeVec{metrics.CouchbaseUp, metrics.ServiceUp, metrics.ActiveRegion} {
+		v.Reset()
+	}
+	f := &loopFixture{
+		clock:     time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		primary:   newFake(true),
+		secondary: newFake(true),
+		act:       &actuator.Mock{Switched: true},
+	}
+	now := func() time.Time { return f.clock }
+	log := obslog.NewHuman(&f.log, obslog.LevelTrace)
+	f.loop = &loop{
+		acts:          Actuators{K8s: true},
+		critical:      []string{"kv"},
+		primary:       clusterRef{Role: "primary", Disp: "primary (10.0.0.1)", Region: "region-a", Conn: "couchbase://10.0.0.1", Prober: f.primary},
+		secondary:     clusterRef{Role: "secondary", Disp: "secondary (10.1.0.1)", Region: "region-b", Conn: "couchbase://10.1.0.1", Prober: f.secondary},
+		active:        svchealth.NewActiveProber(f.primary),
+		machine:       state.New(state.Config{FailoverDelay: 30 * time.Second, Now: now}),
+		deps:          switchDeps{Act: f.act, Log: log},
+		failoverDelay: 30 * time.Second,
+		hb:            &probes.Heartbeat{},
+		firstEval:     &atomic.Bool{},
+		log:           log,
+		now:           now,
+	}
+	return f
+}
+
+// tickAt runs one cycle at the given second of the scenario.
+func (f *loopFixture) tickAt(sec int) {
+	f.clock = time.Date(2026, 1, 1, 0, 0, sec, 0, time.UTC)
+	f.tick(context.Background())
+}
+
+// series returns the /metrics lines that start with prefix.
+func series(prefix string) []string {
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	var out []string
+	for _, l := range strings.Split(rec.Body.String(), "\n") {
+		if strings.HasPrefix(l, prefix) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func wantSeries(t *testing.T, prefix string, want ...string) {
+	t.Helper()
+	got := series(prefix)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("series %s = %v, want %v", prefix, got, want)
+	}
+}
+
+func TestLoopSwitchesAfterDelay(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	f.tickAt(0)
+	f.tickAt(25)
+	if f.act.Called {
+		t.Fatal("switched before the failover delay")
+	}
+	wantSeries(t, "observer_couchbase_up", `observer_couchbase_up{region="region-a"} 0`)
+	f.tickAt(30)
+	if !f.act.Called || !f.machine.Switched() {
+		t.Fatal("did not switch after the failover delay")
+	}
+	// Health, labels and logs all follow the secondary from the next tick on.
+	f.tickAt(35)
+	wantSeries(t, "observer_couchbase_up", `observer_couchbase_up{region="region-b"} 1`)
+	if !strings.Contains(f.log.String(), "secondary UP") {
+		t.Errorf("health does not follow the secondary:\n%s", f.log.String())
+	}
+}
+
+func TestLoopHoldsSwitchWhenSecondaryDown(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	f.secondary.up.Store(false)
+	f.tickAt(0)
+	f.tickAt(30)
+	if f.act.Called {
+		t.Fatal("switched into a DOWN secondary")
+	}
+	if !strings.Contains(f.log.String(), "Switch held") {
+		t.Errorf("no switch_held line:\n%s", f.log.String())
+	}
+}
+
+func TestLoopDryRunKeepsPrimary(t *testing.T) {
+	f := newLoopFixture(t)
+	f.dryRun = true
+	f.primary.up.Store(false)
+	f.tickAt(0)
+	f.tickAt(30)
+	f.tickAt(35)
+	wantSeries(t, "observer_couchbase_up", `observer_couchbase_up{region="region-a"} 0`)
+}
+
+func TestLoopAdoptsSwitchedState(t *testing.T) {
+	f := newLoopFixture(t)
+	f.machine = state.New(state.Config{FailoverDelay: 30 * time.Second, AlreadySwitched: true, Now: f.now})
+	f.primary.up.Store(false)
+	f.followSecondary()
+	f.tickAt(0)
+	wantSeries(t, "observer_couchbase_up", `observer_couchbase_up{region="region-b"} 1`)
+}
