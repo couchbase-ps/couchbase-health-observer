@@ -1,0 +1,40 @@
+# promtool unit tests for the rules the chart renders. Run through alerts.sh.
+rule_files: [rules.yaml]
+evaluation_interval: 30s
+tests:
+  - name: a rejected login fires ObserverRejectedByCluster, not CouchbaseSustainedDown
+    interval: 30s
+    input_series:
+      # UNKNOWN: observer_couchbase_up has no series at all.
+      - series: observer_connection_error{job="observer",instance="a",cluster="primary",cause="auth"}
+        values: 1x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ObserverRejectedByCluster
+        exp_alerts:
+          - exp_labels: {severity: critical, job: observer, instance: a, cluster: primary, cause: auth}
+            exp_annotations:
+              summary: "The primary cluster rejects the observer (auth)"
+              description: "The cluster answers but refuses the TLS setup or the login of the observer. Its health is UNKNOWN and no switch can happen while this lasts. Check the CA and the credentials."
+      - eval_time: 5m
+        alertname: CouchbaseSustainedDown
+        exp_alerts: []
+
+  - name: an unreachable cluster fires CouchbaseSustainedDown, not ObserverRejectedByCluster
+    interval: 30s
+    input_series:
+      - series: observer_connection_error{job="observer",instance="a",cluster="primary",cause="refused"}
+        values: 1x20
+      - series: observer_couchbase_up{job="observer",instance="a",region="region-a"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ObserverRejectedByCluster
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: CouchbaseSustainedDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: observer, instance: a, region: region-a}
+            exp_annotations:
+              summary: "Active Couchbase cluster DOWN for 3m"
+              description: "observer_couchbase_up names the ACTIVE cluster (primary until a switch, secondary after one). A region switch should have fired, check observer_failover_total."

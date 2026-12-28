@@ -2,6 +2,14 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: UNKNOWN status (2026-12-28, #54)
+
+`Evaluate`: cause tls/auth -> `StatusUnknown`. UNKNOWN resets the DOWN
+timer like UP: UP is invisible while rejected, short outages would add up to a wrong switch. `secondaryReady` = UP or DEGRADED only.
+HTTP 200, no `couchbase_up` series. Alert
+`ObserverRejectedByCluster`; `test/helm/alerts.sh` = promtool tests of rendered rules (CI
+chart job, needs Docker). `tls_e2e.sh` case 3 now expects UNKNOWN + `tls` + 200.
+
 ## v0.6.0: connection cause (2026-12-28, #53)
 
 `svchealth.Evaluate` = Probe + Compute + `Diagnose` when DOWN. JSON `cause causeHost

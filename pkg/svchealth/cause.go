@@ -44,7 +44,12 @@ type Diagnoser interface {
 	Diagnose(ctx context.Context, failing []string) Diagnosis
 }
 
-// Evaluate checks a cluster and, when it is DOWN, adds the cause.
+// StatusUnknown means the cluster answers but rejects the observer (TLS or login).
+// It says nothing about the health of the cluster, so it must never cause a switch.
+const StatusUnknown = "UNKNOWN"
+
+// Evaluate checks a cluster and, when it is DOWN, adds the cause. A cluster that
+// rejects the observer is UNKNOWN, not DOWN.
 func Evaluate(ctx context.Context, p Prober, critical []string, checkedAt string) (Report, []Probe) {
 	probes, err := p.Probe(ctx)
 	if err != nil {
@@ -57,6 +62,9 @@ func Evaluate(ctx context.Context, p Prober, critical []string, checkedAt string
 	}
 	diag := d.Diagnose(ctx, failingCritical(probes, critical))
 	rep.Cause, rep.CauseHost, rep.CauseDetail = diag.Cause, diag.Host, diag.Detail
+	if rep.Cause.Rejected() {
+		rep.Status = StatusUnknown
+	}
 	return rep, probes
 }
 

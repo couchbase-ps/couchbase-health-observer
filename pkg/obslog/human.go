@@ -179,6 +179,8 @@ func renderEvent(event string, f map[string]slog.Value) (component, message stri
 			return "health", fmt.Sprintf("%s UP - all critical services reachable", region)
 		case "DEGRADED":
 			return "health", fmt.Sprintf("%s DEGRADED - %s (active)", region, at("reason"))
+		case "UNKNOWN":
+			return "health", fmt.Sprintf("%s UNKNOWN - the cluster rejects the observer (%s); no switch while this lasts", region, at("cause"))
 		default: // DOWN
 			tail := "no switch yet"
 			if at("switched") == "true" {

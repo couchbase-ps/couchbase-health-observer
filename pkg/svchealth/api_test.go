@@ -56,3 +56,21 @@ func TestHandlerDegradedReturns200(t *testing.T) {
 		t.Errorf("status = %s, want DEGRADED", r.Status)
 	}
 }
+
+func TestHandlerUnknownReturns200(t *testing.T) {
+	d := &diagProber{diag: Diagnosis{Cause: CauseAuth, Detail: "AUTH_ERROR: Authentication failed"}}
+	d.Probes = []Probe{p("kv", "d1", false)}
+	h := &Handler{Prober: d, Critical: []string{"kv"}, Now: func() string { return "t" }}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/health/couchbase", nil))
+	if w.Code != http.StatusOK {
+		t.Errorf("code = %d, want 200: a rejected observer says nothing about the cluster", w.Code)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["status"] != "UNKNOWN" || body["cause"] != "auth" {
+		t.Errorf("body = %v", body)
+	}
+}

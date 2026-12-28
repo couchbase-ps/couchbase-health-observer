@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compose TLS e2e: proves --tls-cert-path and --tls-skip-verify let the observer
 # talk to Couchbase over couchbases://, and that WITHOUT either flag TLS
-# verification fails (negative control). Reuses the shared 5-node compose stack.
+# verification fails and the observer reports UNKNOWN, not an outage. Reuses the shared 5-node compose stack.
 #
 #   tls_e2e.sh          full automated run (up, 3 assertions, teardown)
 set -uo pipefail
@@ -62,8 +62,8 @@ run_observer() {
 # printing it; on timeout prints the last status seen (NONE if never answered).
 # A freshly-started observer can briefly report DOWN while the cluster/bucket
 # settles, so positive cases (want=UP) must wait through that transient rather
-# than accept the first non-empty status. The negative case (want=DOWN) returns
-# as soon as DOWN is observed. Window covers CI cluster+bucket settle (~180s).
+# than accept the first non-empty status. The negative case (want=UNKNOWN) returns
+# as soon as UNKNOWN is observed. Window covers CI cluster+bucket settle (~180s).
 wait_status() {
   local port="$1" want="$2" last="NONE"
   for i in $(seq 1 36); do
@@ -93,9 +93,11 @@ run_observer cb-observer-tls 8083 --tls-skip-verify
 assert "skip-verify" "$(wait_status 8083 UP)" "UP"
 docker rm -f cb-observer-tls >/dev/null 2>&1 || true
 
-echo "== case 3 (negative): no TLS flags -> DOWN =="
+echo "== case 3 (negative): no TLS flags -> UNKNOWN, cause tls, HTTP 200 =="
 run_observer cb-observer-tls 8084
-assert "no-flags-verify-fails" "$(wait_status 8084 DOWN)" "DOWN"
+assert "no-flags-verify-fails" "$(wait_status 8084 UNKNOWN)" "UNKNOWN"
+assert "no-flags-cause" "$(curl -s http://localhost:8084/health/couchbase | jq -r .cause)" "tls"
+assert "no-flags-http-code" "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8084/health/couchbase)" "200"
 docker rm -f cb-observer-tls >/dev/null 2>&1 || true
 
 if [ "$FAIL" -eq 0 ]; then echo "== ALL TLS E2E PASSED =="; else echo "== TLS E2E FAILED =="; fi

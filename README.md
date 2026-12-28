@@ -39,8 +39,11 @@ flowchart TD
 - `DEGRADED` counts as healthy: it never starts the failover timer. The SDK cannot see
   failover state, so tolerance of transient blips lives in the consumer via
   `FailoverDelay`, not in the snapshot.
-- `GET /health/couchbase` returns the detailed JSON report: HTTP 200 when global is UP
-  or DEGRADED, HTTP 503 when DOWN. `GET /healthz` is a static liveness probe.
+- `UNKNOWN` means the cluster answers but rejects the observer: a TLS or a login error.
+  It never causes a switch. It resets the failover timer, and on the secondary it holds
+  the switch.
+- `GET /health/couchbase` returns the detailed JSON report: HTTP 200 when global is UP,
+  DEGRADED or UNKNOWN, HTTP 503 when DOWN. `GET /healthz` is a static liveness probe.
 
 Example body (`reachable` is a count of reachable endpoints, `unreachable` lists the
 hosts with a failing endpoint, `null` when none):

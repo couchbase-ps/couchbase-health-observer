@@ -447,8 +447,9 @@ func reconcileAlreadySwitched(ctx context.Context, client kubernetes.Interface, 
 }
 
 // secondaryReady reports whether a computed secondary status permits a switch.
-// Only a hard DOWN holds the switch; UP and DEGRADED (critical services up) proceed.
-func secondaryReady(status string) bool { return status != "DOWN" }
+// UP and DEGRADED (critical services up) proceed. DOWN holds the switch, and so does
+// UNKNOWN: a secondary that rejects the observer is not proven healthy.
+func secondaryReady(status string) bool { return status == "UP" || status == "DEGRADED" }
 
 // regionLabel extracts a short region name from a couchbase:// connstring, e.g.
 // "couchbase://region-a-srv.region-a.svc" -> "region-a". Empty conn -> "none".
