@@ -2,6 +2,11 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: chart CA mount test (2026-12-28, #57)
+
+kind scenario G, release `observer-tls`: `couchbases://` + `tls.caCert` = UP, same release
+without CA = UNKNOWN + `tls`. CI only (local kind on macOS cannot run Couchbase).
+
 ## v0.6.0: partial switch metrics (2026-12-28, #33)
 
 `Actuator.Switch` returns `Result{Switched, Patched, Targets}`, `runSwitch` returns

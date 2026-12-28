@@ -636,3 +636,47 @@ RESTARTS_F="$(kubectl get pod -l app.kubernetes.io/instance=observer-rotate -o j
 [[ "$RESTARTS_F" == "0" ]] || { echo "FAIL: observer-rotate restarted (restartCount=$RESTARTS_F)"; exit 1; }
 helm uninstall observer-rotate --namespace default >/dev/null
 echo "PASS: rotated password applied without a restart"
+
+echo "== scenario G: couchbases:// with the CA the chart mounts, expect UP, then UNKNOWN without it =="
+CA_FILE="$(mktemp)"
+kubectl exec --namespace region-b region-b-0000 -c couchbase-server -- \
+  curl -fsu Administrator:password http://127.0.0.1:8091/pools/default/certificate >"$CA_FILE"
+grep -q "BEGIN CERTIFICATE" "$CA_FILE" || { echo "FAIL: could not read the region-b CA"; exit 1; }
+install_tls() {
+  helm upgrade --install observer-tls "$ROOT/charts/couchbase-health-observer" \
+    --namespace default --set fullnameOverride=observer-tls \
+    --set image.repository=couchbase-health-observer --set image.tag=dev --set image.pullPolicy=Never \
+    --set actuators="" --set couchbase.bucket=observer \
+    --set couchbase.connString=couchbases://region-b-0000.region-b.region-b.svc \
+    --set couchbase.username=Administrator --set couchbase.password=password \
+    --wait --timeout 3m "$@"
+}
+# expect_tls <status> <cause>: waits up to 60 s. A new port-forward per call, because
+# an upgrade replaces the pod.
+expect_tls() {
+  local body="" pf
+  kubectl port-forward deployment/observer-tls 18082:8080 >/tmp/pf-tls.log 2>&1 &
+  pf=$!
+  for _ in $(seq 1 30); do
+    body="$(curl -s http://localhost:18082/health/couchbase || true)"
+    if grep -q "\"status\":\"$1\"" <<<"$body" && { [[ -z "$2" ]] || grep -q "\"cause\":\"$2\"" <<<"$body"; }; then
+      kill "$pf" 2>/dev/null || true
+      wait "$pf" 2>/dev/null || true
+      return 0
+    fi
+    sleep 2
+  done
+  kill "$pf" 2>/dev/null || true
+  echo "FAIL: observer-tls did not report $1 $2, last answer: $body"
+  kubectl logs deployment/observer-tls --tail=100 || true
+  exit 1
+}
+install_tls --set-file tls.caCert="$CA_FILE"
+expect_tls UP ""
+# The same release without the CA: proves that the UP above came from the mounted file.
+install_tls --set tls.caCert=""
+kubectl rollout status deployment/observer-tls --timeout=2m
+expect_tls UNKNOWN tls
+helm uninstall observer-tls --namespace default >/dev/null
+rm -f "$CA_FILE"
+echo "PASS: the chart mounts the CA, and a missing CA reads UNKNOWN"
