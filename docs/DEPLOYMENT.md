@@ -143,6 +143,7 @@ the delivery, so keep `2*probe-timeout + (retries+1)*webhook-timeout + backoff` 
 `observer_service_up{service}`,
 `observer_sustained_down_seconds`, `observer_active_region{region}`,
 `observer_failover_total`, `observer_failover_errors_total`, `observer_secondary_up`,
+`observer_target_converged{kind,target_namespace,target_name}`,
 `observer_webhook_total{result}`, `observer_webhook_last_success_timestamp_seconds`.
 Alerts in `deploy/k8s/observer-alerts.yaml`. Observe-only mode (no actuator) runs the same
 loop and reports the same metrics and logs. It never switches and never calls the webhook.
@@ -192,6 +193,13 @@ The abandoned cluster's series is dropped on the switch, so it cannot sit at `0`
 and alert about a cluster nobody probes; `observer_active_region{region}` is what reports
 the switch itself. A `--dry-run` switch patches nothing, so health stays on the primary
 and logs `probe_target_held`.
+
+Note: a switch over several namespaces can be partial. `observer_active_region` and
+`observer_failover_total` change when the first ConfigMap moves, one time per switch.
+`observer_target_converged` is `1` for each ConfigMap and Deployment that is on the
+secondary and `0` for one that is behind (`ObserverTargetBehind` fires after 2 min). It has
+no series before a switch starts, and a restart in the middle of a switch restores it for
+the ConfigMaps. Health stays on the primary until every target moved.
 
 Note: with an actuator and `--secondary-conn`, the observer checks the secondary on every
 cycle, at the same time as the primary. `observer_secondary_up` is `1` when a switch could

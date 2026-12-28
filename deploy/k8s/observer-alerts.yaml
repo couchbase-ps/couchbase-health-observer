@@ -64,6 +64,14 @@ spec:
           annotations:
             summary: "Observer actuation errors"
             description: "The observer failed to patch the ConfigMap or roll a deployment."
+        - alert: ObserverTargetBehind
+          expr: observer_target_converged == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.kind }} {{ $labels.target_namespace }}/{{ $labels.target_name }} did not move to the secondary cluster"
+            description: "The switch is partial: other targets moved. The observer retries while the primary is DOWN. If the primary is back, finish the switch or fail back by hand."
         - alert: ObserverSecondaryNotReady
           expr: observer_secondary_up == 0
           for: 5m

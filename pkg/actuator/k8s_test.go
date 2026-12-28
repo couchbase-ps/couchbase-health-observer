@@ -3,14 +3,18 @@ package actuator
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // seed builds a two-namespace world: the historical default/cb-conn + default/mock-app
@@ -55,9 +59,9 @@ func newMultiActuator(cs *fake.Clientset) *K8sActuator {
 
 func TestSwitchPatchesAndRolls(t *testing.T) {
 	cs := seed()
-	switched, err := newActuator(cs, false).Switch(context.Background())
-	if err != nil || !switched {
-		t.Fatalf("switched=%v err=%v", switched, err)
+	res, err := newActuator(cs, false).Switch(context.Background())
+	if err != nil || !res.Switched {
+		t.Fatalf("switched=%v err=%v", res.Switched, err)
 	}
 	cm, _ := cs.CoreV1().ConfigMaps("default").Get(context.Background(), "cb-conn", metav1.GetOptions{})
 	if cm.Data["connstring"] != "couchbase://region-b" {
@@ -75,11 +79,11 @@ func TestSwitchIdempotent(t *testing.T) {
 	cm.Data["connstring"] = "couchbase://region-b"
 	cs.CoreV1().ConfigMaps("default").Update(context.Background(), cm, metav1.UpdateOptions{})
 
-	switched, err := newActuator(cs, false).Switch(context.Background())
+	res, err := newActuator(cs, false).Switch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if switched {
+	if res.Switched {
 		t.Error("expected no-op when already on secondary")
 	}
 }
@@ -97,11 +101,11 @@ func TestSwitchRollsUnstampedDeploymentWhenConfigMapAlreadyOnSecondary(t *testin
 	cm.Data["connstring"] = "couchbase://region-b"
 	cs.CoreV1().ConfigMaps("default").Update(context.Background(), cm, metav1.UpdateOptions{})
 
-	switched, err := newActuator(cs, false).Switch(context.Background())
+	res, err := newActuator(cs, false).Switch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if switched {
+	if res.Switched {
 		t.Error("switched must be false: the configmap did not change in this call")
 	}
 	dep, _ := cs.AppsV1().Deployments("default").Get(context.Background(), "mock-app", metav1.GetOptions{})
@@ -126,11 +130,11 @@ func TestSwitchLogsRollOnly(t *testing.T) {
 	a := newMultiActuator(cs)
 	a.Log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	switched, err := a.Switch(context.Background())
+	res, err := a.Switch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if switched {
+	if res.Switched {
 		t.Error("switched must be false: no configmap changed in this call")
 	}
 	out := buf.String()
@@ -151,9 +155,9 @@ func TestSwitchDoesNotLogRollOnlyWhenConfigMapPatched(t *testing.T) {
 	a := newMultiActuator(cs)
 	a.Log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	switched, err := a.Switch(context.Background())
-	if err != nil || !switched {
-		t.Fatalf("switched=%v err=%v", switched, err)
+	res, err := a.Switch(context.Background())
+	if err != nil || !res.Switched {
+		t.Fatalf("switched=%v err=%v", res.Switched, err)
 	}
 	if strings.Contains(buf.String(), "roll_only") {
 		t.Errorf("roll_only must not appear when a configmap was patched: %q", buf.String())
@@ -199,20 +203,20 @@ func TestSwitchErrorsWhenConfigMapMissing(t *testing.T) {
 	cs := seed()
 	a := newActuator(cs, false)
 	a.Cfg.ConfigMaps = []Ref{{Namespace: "default", Name: "does-not-exist"}}
-	switched, err := a.Switch(context.Background())
+	res, err := a.Switch(context.Background())
 	if err == nil {
 		t.Fatal("expected an error when the configmap is missing")
 	}
-	if switched {
+	if res.Switched {
 		t.Error("switched must be false when actuation errors")
 	}
 }
 
 func TestSwitchDryRun(t *testing.T) {
 	cs := seed()
-	switched, err := newActuator(cs, true).Switch(context.Background())
-	if err != nil || !switched {
-		t.Fatalf("dry-run should report intent: switched=%v err=%v", switched, err)
+	res, err := newActuator(cs, true).Switch(context.Background())
+	if err != nil || !res.Switched {
+		t.Fatalf("dry-run should report intent: switched=%v err=%v", res.Switched, err)
 	}
 	cm, _ := cs.CoreV1().ConfigMaps("default").Get(context.Background(), "cb-conn", metav1.GetOptions{})
 	if cm.Data["connstring"] != "couchbase://region-a" {
@@ -230,9 +234,9 @@ func TestSwitchDryRunAcrossNamespaces(t *testing.T) {
 	a.Cfg.DryRun = true
 	cs.ClearActions()
 
-	switched, err := a.Switch(context.Background())
-	if err != nil || !switched {
-		t.Fatalf("dry-run should report intent: switched=%v err=%v", switched, err)
+	res, err := a.Switch(context.Background())
+	if err != nil || !res.Switched {
+		t.Fatalf("dry-run should report intent: switched=%v err=%v", res.Switched, err)
 	}
 	for _, act := range cs.Actions() {
 		if act.GetVerb() != "get" {
@@ -255,9 +259,9 @@ func TestSwitchDryRunAcrossNamespaces(t *testing.T) {
 
 func TestSwitchFansOutAcrossNamespaces(t *testing.T) {
 	cs := seed()
-	switched, err := newMultiActuator(cs).Switch(context.Background())
-	if err != nil || !switched {
-		t.Fatalf("switched=%v err=%v", switched, err)
+	res, err := newMultiActuator(cs).Switch(context.Background())
+	if err != nil || !res.Switched {
+		t.Fatalf("switched=%v err=%v", res.Switched, err)
 	}
 	for _, ns := range []string{"default", "app-b"} {
 		cm, _ := cs.CoreV1().ConfigMaps(ns).Get(context.Background(), "cb-conn", metav1.GetOptions{})
@@ -283,11 +287,11 @@ func TestSwitchContinuesPastAFailedNamespace(t *testing.T) {
 	var buf bytes.Buffer
 	a.Log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	switched, err := a.Switch(context.Background())
+	res, err := a.Switch(context.Background())
 	if err == nil {
 		t.Fatal("expected an error for the missing app-b configmap")
 	}
-	if switched {
+	if res.Switched {
 		t.Error("switched must be false while a target is unconverged")
 	}
 	cm, _ := cs.CoreV1().ConfigMaps("default").Get(context.Background(), "cb-conn", metav1.GetOptions{})
@@ -314,11 +318,11 @@ func TestSwitchRetryDoesNotRollTwice(t *testing.T) {
 	}
 	cs.ClearActions()
 	// Second call: everything already on the secondary, so nothing is updated.
-	switched, err := newMultiActuator(cs).Switch(context.Background())
+	res, err := newMultiActuator(cs).Switch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if switched {
+	if res.Switched {
 		t.Error("expected a no-op on the retry")
 	}
 	for _, a := range cs.Actions() {
@@ -344,9 +348,9 @@ func TestSwitchRollsAgainWhenConfigMapWasRewound(t *testing.T) {
 	}
 	a.Now = func() string { return "2026-06-22T00:00:09Z" }
 
-	switched, err := a.Switch(context.Background())
-	if err != nil || !switched {
-		t.Fatalf("switched=%v err=%v", switched, err)
+	res, err := a.Switch(context.Background())
+	if err != nil || !res.Switched {
+		t.Fatalf("switched=%v err=%v", res.Switched, err)
 	}
 	dep, _ := cs.AppsV1().Deployments("default").Get(context.Background(), "mock-app", metav1.GetOptions{})
 	if got := dep.Spec.Template.Annotations[AnnRestartedAt]; got != "2026-06-22T00:00:09Z" {
@@ -367,11 +371,11 @@ func TestSwitchContinuesPastAMissingDeployment(t *testing.T) {
 	a := newMultiActuator(cs)
 	a.Cfg.Deployments = []Ref{{Namespace: "default", Name: "missing-app"}, {Namespace: "app-b", Name: "mock-app-b"}}
 
-	switched, err := a.Switch(context.Background())
+	res, err := a.Switch(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "missing-app") {
 		t.Fatalf("expected an error mentioning the missing deployment, got %v", err)
 	}
-	if switched {
+	if res.Switched {
 		t.Error("switched must be false when a deployment target errors")
 	}
 	cm, _ := cs.CoreV1().ConfigMaps("default").Get(context.Background(), "cb-conn", metav1.GetOptions{})
@@ -395,11 +399,11 @@ func TestSwitchRejectsEmptyConfigMapList(t *testing.T) {
 	a.Cfg.ConfigMaps = nil
 	cs.ClearActions()
 
-	switched, err := a.Switch(context.Background())
+	res, err := a.Switch(context.Background())
 	if err == nil {
 		t.Error("expected an error when no connstring ConfigMap is configured")
 	}
-	if switched {
+	if res.Switched {
 		t.Error("switched must be false when no ConfigMap is configured")
 	}
 	for _, act := range cs.Actions() {
@@ -410,5 +414,45 @@ func TestSwitchRejectsEmptyConfigMapList(t *testing.T) {
 	dep, _ := cs.AppsV1().Deployments("default").Get(context.Background(), "mock-app", metav1.GetOptions{})
 	if len(dep.Spec.Template.Annotations) != 0 {
 		t.Errorf("deployment must not be rolled: %v", dep.Spec.Template.Annotations)
+	}
+}
+
+// A caller must see which targets moved, or a partial switch looks like no switch.
+func TestSwitchReportsEveryTarget(t *testing.T) {
+	cs := seed()
+	a := newMultiActuator(cs)
+	blocked := true
+	cs.PrependReactor("update", "configmaps", func(act k8stesting.Action) (bool, runtime.Object, error) {
+		return blocked && act.GetNamespace() == "app-b", nil, errors.New("forbidden")
+	})
+	targets := func(b bool) []Target {
+		return []Target{
+			{Kind: "ConfigMap", Ref: Ref{Namespace: "default", Name: "cb-conn"}, Converged: true},
+			{Kind: "ConfigMap", Ref: Ref{Namespace: "app-b", Name: "cb-conn"}, Converged: b},
+			{Kind: "Deployment", Ref: Ref{Namespace: "default", Name: "mock-app"}, Converged: true},
+			{Kind: "Deployment", Ref: Ref{Namespace: "app-b", Name: "mock-app-b"}, Converged: b},
+		}
+	}
+
+	res, err := a.Switch(context.Background())
+	if err == nil || res.Switched || res.Patched != 1 || !slices.Equal(res.Targets, targets(false)) {
+		t.Errorf("partial switch: %+v, err=%v", res, err)
+	}
+	blocked = false
+	res, err = a.Switch(context.Background())
+	if err != nil || !res.Switched || res.Patched != 1 || !slices.Equal(res.Targets, targets(true)) {
+		t.Errorf("completed switch: %+v, err=%v", res, err)
+	}
+	// Nothing left to do: every target still counts as converged.
+	res, err = a.Switch(context.Background())
+	if err != nil || res.Switched || res.Patched != 0 || !slices.Equal(res.Targets, targets(true)) {
+		t.Errorf("no-op: %+v, err=%v", res, err)
+	}
+}
+
+func TestSwitchDryRunReportsNoTargets(t *testing.T) {
+	res, err := newActuator(seed(), true).Switch(context.Background())
+	if err != nil || res.Patched != 0 || res.Targets != nil {
+		t.Errorf("dry run: %+v, err=%v", res, err)
 	}
 }

@@ -137,8 +137,8 @@ func TestRunSwitchLatching(t *testing.T) {
 				d.Notifier = tc.note
 			}
 			got := runSwitch(context.Background(), d, info, notify.Event{Event: "switch_required"})
-			if got != tc.wantLatched {
-				t.Errorf("runSwitch = %v, want %v", got, tc.wantLatched)
+			if got.Latch != tc.wantLatched {
+				t.Errorf("runSwitch latch = %v, want %v", got.Latch, tc.wantLatched)
 			}
 			if tc.act != nil && tc.act.Called != tc.wantCalled {
 				t.Errorf("actuator called = %v, want %v", tc.act.Called, tc.wantCalled)
@@ -149,6 +149,31 @@ func TestRunSwitchLatching(t *testing.T) {
 			gotDropped := strings.Contains(buf.String(), "webhook_dropped")
 			if gotDropped != tc.wantDropped {
 				t.Errorf("webhook_dropped logged = %v, want %v; log:\n%s", gotDropped, tc.wantDropped, buf.String())
+			}
+		})
+	}
+}
+
+func TestRunSwitchMoved(t *testing.T) {
+	boom := errors.New("boom")
+	cases := []struct {
+		name string
+		act  *actuator.Mock
+		want switchOutcome
+	}{
+		{"complete", &actuator.Mock{Switched: true, Patched: 2}, switchOutcome{Latch: true, Moved: true}},
+		{"partial", &actuator.Mock{Patched: 1, Err: boom}, switchOutcome{Moved: true}},
+		{"nothing patched", &actuator.Mock{Err: boom}, switchOutcome{}},
+		{"already on secondary", &actuator.Mock{}, switchOutcome{Latch: true}},
+		{"dry run", &actuator.Mock{Switched: true}, switchOutcome{Latch: true, Moved: true}},
+		// A dry run reports what is pending next to a read error. Nothing moved.
+		{"dry run with an error", &actuator.Mock{Switched: true, Err: boom}, switchOutcome{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := switchDeps{Act: tc.act, Log: slog.New(slog.DiscardHandler)}
+			if got := runSwitch(context.Background(), d, switchInfo{}, notify.Event{}); got != tc.want {
+				t.Errorf("runSwitch = %+v, want %+v", got, tc.want)
 			}
 		})
 	}

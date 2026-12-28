@@ -2,6 +2,14 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: partial switch metrics (2026-12-28, #33)
+
+`Actuator.Switch` returns `Result{Switched, Patched, Targets}`, `runSwitch` returns
+`switchOutcome{Latch, Moved}`. Failover count + active region at first moved ConfigMap, once
+(`loop.moved`, seeded from boot reconcile by `loop.seed`). Actuation logic unchanged. Seed
+covers ConfigMaps only: Deployment stamp can vanish on app redeploy, would alert falsely.
+Alert `ObserverTargetBehind`. Runbook: observer restart after failback is REQUIRED (latch).
+
 ## v0.6.0: secondary checked every cycle (2026-12-28, #56)
 
 `checkSecondary` runs parallel to active check, `reportSecondary` sets metric + cause;

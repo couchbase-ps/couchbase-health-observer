@@ -38,29 +38,29 @@ func (a *K8sActuator) log() *slog.Logger {
 // Switch patches every connstring ConfigMap and rolls every dependent Deployment,
 // across as many namespaces as the config names. Best effort: a failing target
 // does not stop the others, per-target errors come back joined, and the caller
-// retries on its next tick. Outside dry-run, reports switched=true only when
+// retries on its next tick. Outside dry-run, reports Switched=true only when
 // this call changed something and hit no error, so a partial fan-out never
-// latches the state machine. In dry-run nothing is ever written, so switched
+// latches the state machine. In dry-run nothing is ever written, so Switched
 // reports only whether a ConfigMap is still pending, regardless of error: a
 // harmless combination since a dry run makes no changes either way. An empty
 // ConfigMaps list is a config error: it is reported before any Deployment is
 // touched, so a caller that cannot retry (the Lambda) also fails loudly.
-func (a *K8sActuator) Switch(ctx context.Context) (bool, error) {
+func (a *K8sActuator) Switch(ctx context.Context) (Result, error) {
 	// No ConfigMap to patch means the switch can never converge: rolling the
 	// Deployments would restart every app onto the unchanged connstring and report
 	// success, latching the caller. Fail before touching anything.
 	if len(a.Cfg.ConfigMaps) == 0 {
-		return false, errors.New("no connstring configmap configured: nothing to switch")
+		return Result{}, errors.New("no connstring configmap configured: nothing to switch")
 	}
 	p := a.patchConfigMaps(ctx)
 	if a.Cfg.DryRun {
-		return p.pending > 0, errors.Join(p.errs...)
+		return Result{Switched: p.pending > 0}, errors.Join(p.errs...)
 	}
 	now := a.Now
 	if now == nil {
 		now = func() string { return time.Now().UTC().Format(time.RFC3339) }
 	}
-	rolled, rollErrs := a.rollDeployments(ctx, p, now())
+	rolled, targets, rollErrs := a.rollDeployments(ctx, p, now())
 
 	// Patched nothing yet rolled something: the caller reports switched=false and
 	// logs its no-op line, which would otherwise read as "no action" directly under
@@ -70,7 +70,11 @@ func (a *K8sActuator) Switch(ctx context.Context) (bool, error) {
 	}
 
 	err := errors.Join(append(p.errs, rollErrs...)...)
-	return err == nil && p.pending > 0, err
+	return Result{
+		Switched: err == nil && p.pending > 0,
+		Patched:  p.patched,
+		Targets:  append(p.targets, targets...),
+	}, err
 }
 
 // patchLedger is what the roll phase needs to know about the patch phase. It is
@@ -79,6 +83,8 @@ type patchLedger struct {
 	patchedNS map[string]bool // namespaces whose ConfigMap changed in this call
 	failedNS  map[string]bool // namespaces holding a ConfigMap we could not converge
 	pending   int             // ConfigMaps that were not yet on the secondary
+	patched   int             // ConfigMaps this call moved
+	targets   []Target        // one per ConfigMap, in config order
 	errs      []error
 }
 
@@ -87,7 +93,8 @@ type patchLedger struct {
 // dry-run, yet still counts what it would have changed.
 func (a *K8sActuator) patchConfigMaps(ctx context.Context) patchLedger {
 	led := patchLedger{patchedNS: map[string]bool{}, failedNS: map[string]bool{}}
-	for _, ref := range a.Cfg.ConfigMaps {
+	for i, ref := range a.Cfg.ConfigMaps {
+		led.targets = append(led.targets, Target{Kind: "ConfigMap", Ref: ref})
 		cm, err := a.Client.CoreV1().ConfigMaps(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 		if err != nil {
 			led.errs = append(led.errs, fmt.Errorf("get configmap %s: %w", ref, err))
@@ -95,6 +102,7 @@ func (a *K8sActuator) patchConfigMaps(ctx context.Context) patchLedger {
 			continue
 		}
 		if cm.Data[a.Cfg.ConfigKey] == a.Cfg.Secondary {
+			led.targets[i].Converged = true
 			continue // already switched
 		}
 		led.pending++
@@ -112,6 +120,8 @@ func (a *K8sActuator) patchConfigMaps(ctx context.Context) patchLedger {
 			continue
 		}
 		led.patchedNS[ref.Namespace] = true
+		led.patched++
+		led.targets[i].Converged = true
 		a.log().Info("configmap_patch",
 			"configmap", ref.Name, "namespace", ref.Namespace,
 			"key", a.Cfg.ConfigKey, "from", from, "to", a.Cfg.Secondary)
@@ -120,12 +130,14 @@ func (a *K8sActuator) patchConfigMaps(ctx context.Context) patchLedger {
 }
 
 // rollDeployments stamps stamp on every Deployment that needs to re-read its
-// connstring and reports how many it rolled, best effort. led gates the skips, so
+// connstring and reports how many it rolled and where each one stands, best effort. led gates the skips, so
 // a namespace whose ConfigMap is stuck keeps its Deployment unstamped.
-func (a *K8sActuator) rollDeployments(ctx context.Context, led patchLedger, stamp string) (int, []error) {
+func (a *K8sActuator) rollDeployments(ctx context.Context, led patchLedger, stamp string) (int, []Target, []error) {
 	var errs []error
+	var targets []Target
 	rolled := 0
-	for _, ref := range a.Cfg.Deployments {
+	for i, ref := range a.Cfg.Deployments {
+		targets = append(targets, Target{Kind: "Deployment", Ref: ref})
 		// A Deployment whose own ConfigMap is stuck on the primary must not be
 		// stamped: it would look rolled and never re-roll once that ConfigMap converges.
 		if led.failedNS[ref.Namespace] {
@@ -142,6 +154,7 @@ func (a *K8sActuator) rollDeployments(ctx context.Context, led patchLedger, stam
 		// already carries the secondary: that is the retry case, where re-rolling
 		// would restart a healthy app for nothing.
 		if !led.patchedNS[ref.Namespace] && dep.Spec.Template.Annotations[AnnSwitchedTo] == a.Cfg.Secondary {
+			targets[i].Converged = true
 			continue
 		}
 		if dep.Spec.Template.Annotations == nil {
@@ -154,7 +167,8 @@ func (a *K8sActuator) rollDeployments(ctx context.Context, led patchLedger, stam
 			continue
 		}
 		rolled++
+		targets[i].Converged = true
 		a.log().Info("deployment_roll", "deployment", ref.Name, "namespace", ref.Namespace)
 	}
-	return rolled, errs
+	return rolled, targets, errs
 }

@@ -48,15 +48,17 @@ var (
 	SustainedDownSeconds = gauge("observer_sustained_down_seconds",
 		"How long the current primary outage has persisted (0 when healthy).")
 	ActiveRegion = gaugeVec("observer_active_region",
-		"Region the app ConfigMap currently points to (value 1 on the active label).", "region")
+		"Region the app ConfigMaps point to (value 1 on the active label). Changes when the first ConfigMap moves.", "region")
 	FailoverTotal = counter("observer_failover_total",
-		"Total successful region switches performed.")
+		"Total region switches, counted once when the first ConfigMap moves.")
 	FailoverErrors = counter("observer_failover_errors_total",
 		"Total actuation errors.")
 	LastActuationSuccess = gauge("observer_last_actuation_success_timestamp_seconds",
 		"Unix time of the last successful actuation.")
 	SecondaryUp = gaugeVec("observer_secondary_up",
 		"Secondary region readiness at last check (1=ready, 0=not; switch is held when 0). No series without a secondary to check.")
+	TargetConverged = gaugeVec("observer_target_converged",
+		"Per switch target, whether it is on the secondary (1) or still behind (0). No series before a switch starts.", "kind", "target_namespace", "target_name")
 	WebhookTotal = counterVec("observer_webhook_total",
 		"Webhook deliveries by outcome (ok = 2xx, error = exhausted retries).", "result")
 	WebhookLastSuccess = gauge("observer_webhook_last_success_timestamp_seconds",

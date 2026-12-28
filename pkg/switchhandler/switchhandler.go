@@ -29,11 +29,11 @@ func (h *Handler) Handle(ctx context.Context, raw []byte) error {
 		log.Printf("alarm %q state %q not actionable, ignoring (no auto-failback)", a.AlarmName, a.NewStateValue)
 		return nil
 	}
-	switched, err := h.act.Switch(ctx)
+	res, err := h.act.Switch(ctx)
 	if err != nil {
 		return err
 	}
-	if switched {
+	if res.Switched {
 		log.Printf("alarm %q: SWITCHED to secondary", a.AlarmName)
 	} else {
 		log.Printf("alarm %q: already on secondary, no-op", a.AlarmName)
