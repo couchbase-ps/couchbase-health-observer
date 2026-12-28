@@ -77,6 +77,11 @@ as files, one value per file, and passes the paths (`--user-file`, `--pass-file`
 The webhook credentials behave the same way through `webhook.existingSecret`. For a
 token-only webhook, set `webhook.headersKey` and set `usernameKey` and `passwordKey` to `""`.
 
+The observer uses the same credentials on both clusters. For a different login on the
+secondary, set `couchbase.secondaryExistingSecret` (or `secondaryUsername` and
+`secondaryPassword`, or `secondaryCredentialsDir`) with the same key names. They cover the login of the observer only. The applications read their own credentials,
+and a switch does not change those: they must work on both clusters.
+
 A rotated Secret or file reaches the running observer without a restart, on the next loop
 cycle after Kubernetes or the injector updates the file.
 
@@ -142,6 +147,7 @@ derivation.
 | `couchbase.existingSecret` | `""` | Wins over the inline credentials. |
 | `couchbase.usernameKey`, `couchbase.passwordKey` | `username`, `password` | Secret keys, and the file names. |
 | `couchbase.credentialsDir` | `""` | Directory where something else writes the files. No Secret is created or mounted. |
+| `couchbase.secondaryUsername`, `couchbase.secondaryPassword`, `couchbase.secondaryExistingSecret`, `couchbase.secondaryCredentialsDir` | `""` | Login of the observer on the secondary cluster. Empty means the primary credentials. |
 | `detector.interval` | `5s` | Probe period. |
 | `detector.probeTimeout` | `2s` | Per-probe timeout. |
 | `detector.failoverDelay` | `150s` | Sustained DOWN before a switch. Anti-flap. |

@@ -155,6 +155,8 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | `--bucket` | `travel-sample` | bucket used for the KV ping |
 | `--user` / `--pass` | `Administrator` / `password` | Couchbase credentials (or env `CB_USER` / `CB_PASS`) |
 | `--user-file` / `--pass-file` | (empty) | the same credentials read from files, one value per file |
+| `--secondary-user` / `--secondary-pass` | (empty) | login on the secondary cluster (or env `CB_SECONDARY_USER` / `CB_SECONDARY_PASS`); empty = the primary credentials |
+| `--secondary-user-file` / `--secondary-pass-file` | (empty) | the same secondary credentials read from files |
 | `--critical` | `kv` | comma-separated services that drive the global verdict |
 | `--tls-cert-path` | (empty) | PEM CA cert to trust for `couchbases://` TLS |
 | `--tls-skip-verify` | `false` | skip TLS server-cert verification (insecure); wins over `--tls-cert-path` if both set |

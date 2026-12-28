@@ -107,6 +107,8 @@ Every credential comes from a flag, an environment variable or a file:
 |---|---|---|---|
 | Couchbase user | `--user` | `CB_USER` | `--user-file` |
 | Couchbase password | `--pass` | `CB_PASS` | `--pass-file` |
+| Secondary user | `--secondary-user` | `CB_SECONDARY_USER` | `--secondary-user-file` |
+| Secondary password | `--secondary-pass` | `CB_SECONDARY_PASS` | `--secondary-pass-file` |
 | Webhook user | `--webhook-user` | `WEBHOOK_USER` | `--webhook-user-file` |
 | Webhook password | `--webhook-pass` | `WEBHOOK_PASS` | `--webhook-pass-file` |
 | Webhook headers | `--webhook-header` | `WEBHOOK_HEADER` | `--webhook-header-file` |
@@ -115,6 +117,10 @@ A file holds one value (the header file: one `Key: Value` per line), and one tra
 line break is ignored. A flag wins over the environment variable. A file next to either
 one, a missing file or an empty file stops the observer at startup with a clear message.
 Use files on Kubernetes: the chart does, and its README covers HashiCorp Vault.
+
+**Separate credentials per cluster.** The secondary credentials are optional and default to
+the primary ones. Half a pair stops the observer at startup. They cover the login of the observer only. The applications read their own credentials,
+and a switch does not change those: they must work on both clusters.
 
 **Rotation.** The observer reads the files again on every loop cycle and applies a change
 without a restart. Open Couchbase connections stay up, new ones use the new login. A

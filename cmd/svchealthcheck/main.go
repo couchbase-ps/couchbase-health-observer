@@ -47,6 +47,10 @@ func main() {
 	pass := flag.String("pass", "", "Couchbase password (or env CB_PASS; default password)")
 	userFile := flag.String("user-file", "", "file holding the Couchbase user")
 	passFile := flag.String("pass-file", "", "file holding the Couchbase password")
+	secondaryUser := flag.String("secondary-user", "", "Couchbase user of the secondary cluster (or env CB_SECONDARY_USER; default the primary credentials)")
+	secondaryPass := flag.String("secondary-pass", "", "Couchbase password of the secondary cluster (or env CB_SECONDARY_PASS)")
+	secondaryUserFile := flag.String("secondary-user-file", "", "file holding the Couchbase user of the secondary cluster")
+	secondaryPassFile := flag.String("secondary-pass-file", "", "file holding the Couchbase password of the secondary cluster")
 	critical := flag.String("critical", "kv", "comma-separated critical services")
 	addr := flag.String("addr", ":8080", "listen address")
 	interval := flag.Duration("interval", 5*time.Second, "active poll interval")
@@ -90,6 +94,11 @@ func main() {
 		os.Exit(2)
 	}
 	primaryCreds, err := resolvePrimary(*user, *pass, *userFile, *passFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	secondaryCreds, err := resolveSecondary(primaryCreds, *secondaryUser, *secondaryPass, *secondaryUserFile, *secondaryPassFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -299,10 +308,14 @@ func main() {
 	secondaryRef := clusterRef{Role: "secondary", Disp: secondaryDisp, Region: secondaryRegion, Conn: *secondary}
 	if *secondary != "" {
 		if sc, err := gocb.Connect(*secondary, gocb.ClusterOptions{
-			Authenticator:  primaryCreds.authenticator(),
+			Authenticator:  secondaryCreds.authenticator(),
 			SecurityConfig: sec,
 		}); err == nil {
-			login.clusters = append(login.clusters, sc)
+			if secondaryCreds == primaryCreds {
+				login.clusters = append(login.clusters, sc)
+			} else {
+				reload.logins = append(reload.logins, &loginReload{pair: secondaryCreds, clusters: []authSetter{sc}})
+			}
 			sb := sc.Bucket(*bucket)
 			_ = sb.WaitUntilReady(5*time.Second, nil)
 			secondaryRef.Prober = &svchealth.GocbProber{Cluster: sc, Bucket: sb, Timeout: *probeTimeout}
