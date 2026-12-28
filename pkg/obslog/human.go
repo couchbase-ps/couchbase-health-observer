@@ -214,6 +214,17 @@ func renderEvent(event string, f map[string]slog.Value) (component, message stri
 		}
 		return "cluster", fmt.Sprintf("%s: node %s %s the cluster map", at("cluster"), at("host"), verb)
 
+	case "connection_error":
+		host := ""
+		if h := at("host"); h != "" {
+			host = " on " + h
+		}
+		return "cluster", fmt.Sprintf("Cannot use %s: %s%s: %s", at("cluster"), at("cause"), host, at("detail"))
+	case "connection_recovered":
+		return "cluster", fmt.Sprintf("%s is reachable again", at("cluster"))
+	case "sdk":
+		return "cluster", fmt.Sprintf("SDK: %s", at("line"))
+
 	case "failover_countdown_start":
 		return "failover", fmt.Sprintf("Countdown started - switch to %s if %s stays DOWN %s", at("secondary"), at("active_region"), at("delay"))
 	case "switch_required":

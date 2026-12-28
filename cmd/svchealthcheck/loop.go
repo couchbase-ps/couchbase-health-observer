@@ -44,6 +44,7 @@ type loop struct {
 	log                *slog.Logger
 	now                func() time.Time
 
+	causes      causeLog
 	onSecondary bool                // the secondary is the active cluster
 	lastStatus  string              // empty forces INFO on the first tick
 	lastHosts   map[string]struct{} // nil until the first round is seen
@@ -74,8 +75,8 @@ func (l *loop) tick(ctx context.Context) {
 	l.hb.Tick()
 	l.reload.run()
 	cluster := l.current()
-	probeSet, _ := l.active.Probe(ctx)
-	rep := svchealth.Compute(probeSet, l.critical, l.now().UTC().Format(time.RFC3339))
+	rep, probeSet := svchealth.Evaluate(ctx, l.active, l.critical, l.now().UTC().Format(time.RFC3339))
+	l.reportCause(cluster, rep)
 	l.firstEval.Store(true)
 	metrics.LoopLastTick.Set(float64(l.now().Unix()))
 
@@ -125,6 +126,20 @@ func (l *loop) tick(ctx context.Context) {
 	}
 }
 
+// reportCause puts the connection cause of a cluster in the metric and the log.
+func (l *loop) reportCause(c clusterRef, rep svchealth.Report) {
+	metrics.SetConnectionError(c.Role, string(rep.Cause))
+	if !l.causes.due(c.Role, rep.Cause, l.now()) {
+		return
+	}
+	if rep.Cause == svchealth.CauseNone {
+		l.log.Info("connection_recovered", "cluster", c.Disp)
+		return
+	}
+	l.log.Log(context.Background(), causeLevel(rep.Cause), "connection_error",
+		"cluster", c.Disp, "cause", string(rep.Cause), "host", rep.CauseHost, "detail", rep.CauseDetail)
+}
+
 // logClusterMap reports the cluster-map delta (INFO added / WARN removed / INFO
 // new map on change).
 func (l *loop) logClusterMap(role string, cur map[string]struct{}) {
@@ -153,8 +168,9 @@ func (l *loop) trySwitch(ctx context.Context, rep svchealth.Report, primaryNodes
 	}
 	secStatus := "DOWN"
 	if l.secondary.Prober != nil {
-		sp, _ := l.secondary.Prober.Probe(ctx)
-		secStatus = svchealth.Compute(sp, l.critical, l.now().UTC().Format(time.RFC3339)).Status
+		secRep, _ := svchealth.Evaluate(ctx, l.secondary.Prober, l.critical, l.now().UTC().Format(time.RFC3339))
+		l.reportCause(l.secondary, secRep)
+		secStatus = secRep.Status
 	}
 	secUp := 0.0
 	if secondaryReady(secStatus) {
@@ -192,5 +208,6 @@ func (l *loop) trySwitch(ctx context.Context, rep svchealth.Report, primaryNodes
 	// CouchbaseSustainedDown firing about a cluster nobody watches.
 	// observer_active_region is what reports the switch itself.
 	metrics.CouchbaseUp.DeleteLabelValues(l.primary.Region)
+	metrics.SetConnectionError(l.primary.Role, "")
 	l.followSecondary()
 }

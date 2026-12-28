@@ -139,11 +139,34 @@ the delivery, so keep `2*probe-timeout + (retries+1)*webhook-timeout + backoff` 
 
 ## Observability
 `GET /metrics` (Prometheus). Key series: `observer_loop_last_tick_timestamp_seconds`,
-`observer_couchbase_up{region}`, `observer_service_up{service}`,
+`observer_couchbase_up{region}`, `observer_connection_error{cluster,cause}`,
+`observer_service_up{service}`,
 `observer_sustained_down_seconds`, `observer_active_region{region}`,
 `observer_failover_total`, `observer_failover_errors_total`, `observer_secondary_up`,
 `observer_webhook_total{result}`, `observer_webhook_last_success_timestamp_seconds`.
 Alerts in `deploy/k8s/observer-alerts.yaml`.
+
+### Connection cause
+
+When a critical service is down, the observer opens a TCP connection to each failing node
+and asks the SDK for its last connection error. The result is one cause per cluster:
+
+| Cause | Meaning | Log level |
+|---|---|---|
+| `dns` | the name does not resolve | WARN |
+| `refused` | a node refuses the TCP connection | WARN |
+| `timeout` | a node does not answer | WARN |
+| `tls` | the nodes answer, the certificate or the TLS setup is wrong | ERROR |
+| `auth` | the nodes answer, the login is rejected | ERROR |
+| `bucket` | the login works, the bucket is missing or the user has no access to it | ERROR |
+| `other` | none of these | WARN |
+
+A node that does not accept TCP decides the cause, whatever the other nodes answer. The
+cause is logged when it changes and then every 60 s while it lasts, for example
+`Cannot use primary (10.0.1.5): tls: x509: certificate signed by unknown authority`.
+`observer_connection_error{cluster="primary",cause="tls"}` is `1` during that time and has
+no series otherwise. `/health/couchbase` returns the same in `cause`, `causeHost` and
+`causeDetail`.
 
 Note: `observer_couchbase_up{region}` reports the ACTIVE cluster only: `--conn` until a
 switch, `--secondary-conn` after one (or after an already-switched state adopted at boot).
