@@ -39,7 +39,6 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "", "DEPRECATED: observe | active. Use --actuators instead; removed next release")
 	actuatorList := flag.String("actuators", "", "comma-separated actions on a switch: k8s, webhook (empty = observe only)")
 	conn := flag.String("conn", "couchbase://localhost", "connection string")
 	bucket := flag.String("bucket", "travel-sample", "bucket for KV ping")
@@ -79,16 +78,10 @@ func main() {
 	slog.SetDefault(logger)
 	ctx := context.Background()
 
-	acts, deprecatedMode, err := parseActuators(*actuatorList, *mode)
+	acts, err := parseActuators(*actuatorList)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
-	}
-	if deprecatedMode {
-		// Suggest the set that is actually in force. Deriving it from acts.K8s
-		// alone told a "--actuators=webhook --mode=active" operator to use
-		// "--actuators=", which reads as "delete your actuator list".
-		logger.Warn("mode_deprecated", "mode", *mode, "replacement", "--actuators="+strings.Join(acts.List(), ","))
 	}
 	// Every webhook input is validated here, at parse time. Doing it later (next
 	// to the notifier assembly) meant a malformed header or an unreadable CA only

@@ -151,7 +151,6 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | Flag | Default | Purpose |
 |---|---|---|
 | `--actuators` | (empty) | what to do on a switch: `k8s`, `webhook`, or `k8s,webhook`; empty = observe only |
-| `--mode` | (empty) | **DEPRECATED** (removed next release): `observe` / `active`; use `--actuators` instead |
 | `--conn` | `couchbase://localhost` | connection string of the primary |
 | `--bucket` | `travel-sample` | bucket used for the KV ping |
 | `--user` / `--pass` | `Administrator` / `password` | cluster admin credentials |

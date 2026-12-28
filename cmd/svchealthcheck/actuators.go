@@ -29,34 +29,20 @@ func (a Actuators) List() []string {
 	return out
 }
 
-// parseActuators turns --actuators (and the deprecated --mode) into the set.
-// A non-empty list always wins; --mode is only consulted when the list is empty.
-// The second return value reports that --mode was supplied at all, so the caller
-// can emit the deprecation warning. --mode is removed one release from now.
-func parseActuators(list, mode string) (Actuators, bool, error) {
-	deprecated := mode != ""
-	if list != "" {
-		var a Actuators
-		for _, part := range strings.Split(list, ",") {
-			switch strings.TrimSpace(part) {
-			case "":
-				continue
-			case "k8s":
-				a.K8s = true
-			case "webhook":
-				a.Webhook = true
-			default:
-				return Actuators{}, false, fmt.Errorf("unknown actuator %q in --actuators (want k8s and/or webhook)", strings.TrimSpace(part))
-			}
+// parseActuators turns --actuators into the set. An empty list is observe only.
+func parseActuators(list string) (Actuators, error) {
+	var a Actuators
+	for _, part := range strings.Split(list, ",") {
+		switch strings.TrimSpace(part) {
+		case "":
+			continue
+		case "k8s":
+			a.K8s = true
+		case "webhook":
+			a.Webhook = true
+		default:
+			return Actuators{}, fmt.Errorf("unknown actuator %q in --actuators (want k8s and/or webhook)", strings.TrimSpace(part))
 		}
-		return a, deprecated, nil
 	}
-	switch mode {
-	case "", "observe":
-		return Actuators{}, deprecated, nil
-	case "active":
-		return Actuators{K8s: true}, deprecated, nil
-	default:
-		return Actuators{}, false, fmt.Errorf("unknown --mode %q (want observe or active; --mode is deprecated, use --actuators)", mode)
-	}
+	return a, nil
 }

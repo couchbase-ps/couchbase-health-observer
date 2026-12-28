@@ -267,8 +267,6 @@ func renderEvent(event string, f map[string]slog.Value) (component, message stri
 	case "webhook_window_tight":
 		return "webhook", fmt.Sprintf("Webhook budget tight: worst case %s (2x probe-timeout %s + webhook %s) >= 3x interval %s",
 			at("worst_case"), at("probe_budget"), at("webhook_budget"), at("window"))
-	case "mode_deprecated":
-		return "observer", fmt.Sprintf("--mode is deprecated and goes away next release; use %s", at("replacement"))
 	}
 
 	// Unknown event: keep the name and dump fields so nothing is lost.

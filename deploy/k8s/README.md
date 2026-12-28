@@ -37,12 +37,12 @@ Metrics: `GET /metrics` (Prometheus). Alerts: `deploy/k8s/observer-alerts.yaml`.
 
 ## Actuators
 
-`--actuators` replaces `--mode`. It names what the observer does when a switch is due:
+`--actuators` names what the observer does when a switch is due:
 
 | value | effect |
 |---|---|
 | (empty, default) | observe only: serve `/health/couchbase`, run no loop |
-| `k8s` | patch every connstring ConfigMap and roll every Deployment named by `--configmap`/`--deployments` (previous `--mode=active`) |
+| `k8s` | patch every connstring ConfigMap and roll every Deployment named by `--configmap`/`--deployments` |
 | `webhook` | POST the switch request to `--webhook-url`, touch nothing in Kubernetes |
 | `k8s,webhook` | both; the switch latches on the k8s result alone, webhook failure logs an error but never blocks it |
 
@@ -53,9 +53,6 @@ decide the latch, same as before.
 
 A webhook-only observer needs no ServiceAccount permissions at all: it reads no
 ConfigMap and rolls no Deployment.
-
-**Upgrading:** `--mode` still works for one release and logs a deprecation WARN.
-Move `--mode=active` to `--actuators=k8s` when you next edit the manifest.
 
 Credentials belong in a Secret, read from `WEBHOOK_USER`, `WEBHOOK_PASS` and
 `WEBHOOK_HEADER` (one `Key: Value` per line), not in the Deployment args.
