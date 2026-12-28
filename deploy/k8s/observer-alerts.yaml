@@ -64,8 +64,17 @@ spec:
           annotations:
             summary: "Observer actuation errors"
             description: "The observer failed to patch the ConfigMap or roll a deployment."
+        - alert: ObserverSecondaryNotReady
+          expr: observer_secondary_up == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The secondary cluster is not ready for a switch"
+            description: "A primary outage now could not be switched. observer_connection_error{cluster=\"secondary\"} gives the cause."
         - alert: ObserverSwitchHeldSecondaryDown
-          expr: observer_secondary_up == 0 and observer_couchbase_up == 0
+          # on(): only observer_couchbase_up has a region label.
+          expr: observer_secondary_up == 0 and on(job, instance) observer_couchbase_up == 0
           for: 2m
           labels:
             severity: critical

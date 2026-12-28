@@ -20,6 +20,44 @@ tests:
         alertname: CouchbaseSustainedDown
         exp_alerts: []
 
+  - name: both clusters down fire ObserverSwitchHeldSecondaryDown
+    interval: 30s
+    input_series:
+      - series: observer_couchbase_up{job="observer",instance="a",region="region-a"}
+        values: 0x20
+      - series: observer_secondary_up{job="observer",instance="a"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ObserverSwitchHeldSecondaryDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: observer, instance: a}
+            exp_annotations:
+              summary: "Failover held: secondary not ready while primary is down"
+              description: "Both regions unhealthy. Manual intervention required."
+
+  - name: a secondary that is not ready is reported before an outage
+    interval: 30s
+    input_series:
+      - series: observer_couchbase_up{job="observer",instance="a",region="region-a"}
+        values: 1x20
+      - series: observer_secondary_up{job="observer",instance="a"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ObserverSecondaryNotReady
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ObserverSecondaryNotReady
+        exp_alerts:
+          - exp_labels: {severity: warning, job: observer, instance: a}
+            exp_annotations:
+              summary: "The secondary cluster is not ready for a switch"
+              description: "A primary outage now could not be switched. observer_connection_error{cluster=\"secondary\"} gives the cause."
+      - eval_time: 6m
+        alertname: ObserverSwitchHeldSecondaryDown
+        exp_alerts: []
+
   - name: an unreachable cluster fires CouchbaseSustainedDown, not ObserverRejectedByCluster
     interval: 30s
     input_series:
