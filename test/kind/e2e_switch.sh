@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Search a log with grep -q ... <<<"$(kubectl logs ...)", never kubectl logs | grep -q:
+# grep exits at the first match, kubectl then fails on the closed pipe, and pipefail
+# reports the match as a miss.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # The observer is installed from the chart, which labels pods the standard Helm
@@ -412,7 +415,7 @@ ROLL_B_AFTER="$(kubectl get deployment mock-app-b --namespace app-b -o jsonpath=
 # every other assertion here rather than one-shot.
 ADOPT_LOGGED=0
 for _ in $(seq 1 15); do
-  if kubectl logs deployment/observer 2>/dev/null | grep -q "Adopting already-switched"; then
+  if grep -q "Adopting already-switched" <<<"$(kubectl logs deployment/observer 2>/dev/null)"; then
     ADOPT_LOGGED=1; break
   fi
   sleep 2
@@ -484,7 +487,7 @@ kubectl wait --for=jsonpath='{.status.phase}'=Running pod -l "$OBSERVER_SELECTOR
 echo "== wait for the webhook delivery =="
 DELIVERED=0
 for _ in $(seq 1 60); do
-  if kubectl logs deployment/webhook-receiver 2>/dev/null | grep -q '"event":"switch_required"'; then
+  if grep -q '"event":"switch_required"' <<<"$(kubectl logs deployment/webhook-receiver 2>/dev/null)"; then
     DELIVERED=1; break
   fi
   sleep 2
@@ -532,7 +535,7 @@ done
 echo "== assert the observer logged the call and left Kubernetes alone =="
 WEBHOOK_LOGGED=0
 for _ in $(seq 1 15); do
-  if kubectl logs deployment/observer 2>/dev/null | grep -q "Webhook called"; then
+  if grep -q "Webhook called" <<<"$(kubectl logs deployment/observer 2>/dev/null)"; then
     WEBHOOK_LOGGED=1; break
   fi
   sleep 2
@@ -604,7 +607,7 @@ rotate_user second-password
 rotate_secret second-password
 RELOADED=0
 for _ in $(seq 1 90); do # the kubelet refreshes a mounted Secret about once a minute
-  if kubectl logs deployment/observer-rotate 2>/dev/null | grep -q "Reloaded Couchbase password from file"; then
+  if grep -q "Reloaded Couchbase password from file" <<<"$(kubectl logs deployment/observer-rotate 2>/dev/null)"; then
     RELOADED=1; break
   fi
   sleep 2
