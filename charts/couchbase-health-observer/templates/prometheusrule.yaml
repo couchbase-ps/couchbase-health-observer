@@ -39,6 +39,14 @@ spec:
           annotations:
             summary: "Active Couchbase cluster DOWN for 3m"
             description: "observer_couchbase_up names the ACTIVE cluster (primary until a switch, secondary after one). A region switch should have fired, check observer_failover_total."
+        - alert: ObserverRejectedByCluster
+          expr: max by (job, instance, cluster, cause) (observer_connection_error{cause=~"tls|auth"}) == 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The {{ "{{ $labels.cluster }}" }} cluster rejects the observer ({{ "{{ $labels.cause }}" }})"
+            description: "The cluster answers but refuses the TLS setup or the login of the observer. Its health is UNKNOWN and no switch can happen while this lasts. Check the CA and the credentials."
         - alert: ObserverActuationErrors
           expr: increase(observer_failover_errors_total[5m]) > 0
           labels:

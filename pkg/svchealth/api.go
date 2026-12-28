@@ -7,6 +7,7 @@ import (
 )
 
 // Handler serves the detailed health JSON. 503 when global is DOWN, else 200.
+// UNKNOWN is 200: the observer's own TLS or login problem is not an outage.
 type Handler struct {
 	Prober   Prober
 	Critical []string

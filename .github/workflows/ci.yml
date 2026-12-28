@@ -65,6 +65,9 @@ jobs:
       - name: Lint and render assertions
         run: test/helm/render.sh
 
+      - name: Alert rule tests
+        run: test/helm/alerts.sh
+
       # deploy/k8s is generated from the chart. Editing either one alone is drift.
       - name: Manifests match the chart
         run: |

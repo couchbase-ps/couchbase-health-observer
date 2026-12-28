@@ -210,3 +210,16 @@ func TestGocbProberDiagnose(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateStatusPerCause(t *testing.T) {
+	for cause, want := range map[Cause]string{
+		CauseTLS: StatusUnknown, CauseAuth: StatusUnknown,
+		CauseDNS: "DOWN", CauseRefused: "DOWN", CauseTimeout: "DOWN", CauseBucket: "DOWN", CauseOther: "DOWN", CauseNone: "DOWN",
+	} {
+		d := &diagProber{diag: Diagnosis{Cause: cause, Detail: "x"}}
+		d.Probes = []Probe{{Service: "kv", Host: "a", Addr: "a:1"}}
+		if rep, _ := Evaluate(context.Background(), d, []string{"kv"}, "t"); rep.Status != want {
+			t.Errorf("%q: status = %s, want %s", cause, rep.Status, want)
+		}
+	}
+}

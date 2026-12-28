@@ -125,3 +125,30 @@ func TestMachineSwitchedSeed(t *testing.T) {
 		t.Error("AlreadySwitched should seed Switched()=true")
 	}
 }
+
+// While the cluster rejects the observer, nobody can see UP. A rolling restart then
+// reads DOWN, UNKNOWN, DOWN, ... and its short outages must not add up to a switch.
+func TestUnknownResetsCountdown(t *testing.T) {
+	var now time.Time
+	m := New(Config{FailoverDelay: 30 * time.Second, Now: func() time.Time { return now }})
+	for sec := 0; sec < 300; sec += 5 {
+		now = time.Unix(int64(sec), 0)
+		status := "DOWN"
+		if sec%30 == 25 {
+			status = "UNKNOWN"
+		}
+		if m.Observe(status).SwitchRequired {
+			t.Fatalf("switch at %d s: separate outages of 25 s added up", sec)
+		}
+		if status == "UNKNOWN" && m.DownSeconds(now) != 0 {
+			t.Fatalf("%d s: down = %v while UNKNOWN, want 0", sec, m.DownSeconds(now))
+		}
+	}
+	// A real outage after it still switches after one full delay.
+	for sec := 300; sec <= 330; sec += 5 {
+		now = time.Unix(int64(sec), 0)
+		if got := m.Observe("DOWN").SwitchRequired; got != (sec == 330) {
+			t.Fatalf("%d s: switch = %v", sec, got)
+		}
+	}
+}

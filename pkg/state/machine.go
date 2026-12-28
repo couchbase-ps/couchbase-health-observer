@@ -33,14 +33,16 @@ func New(cfg Config) *Machine {
 }
 
 // Observe records the latest global status ("UP"/"DOWN"; anything other than
-// "DOWN" is treated as healthy) and reports whether a region switch is now due.
+// "DOWN" resets the delay) and reports whether a region switch is now due.
 func (m *Machine) Observe(status string) Result {
 	now := m.cfg.Now()
 	res := Result{Status: status}
 
 	if status != "DOWN" {
 		// healthy (UP/DEGRADED): reset the DOWN timer. Do not auto-failback even
-		// if previously switched.
+		// if previously switched. UNKNOWN (the cluster rejects the observer) resets
+		// it too: all failing nodes accept connections again, and UP cannot be seen
+		// in that state, so separate short outages would add up to a wrong switch.
 		m.inDown = false
 		return res
 	}

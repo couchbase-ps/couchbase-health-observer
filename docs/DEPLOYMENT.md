@@ -168,6 +168,23 @@ cause is logged when it changes and then every 60 s while it lasts, for example
 no series otherwise. `/health/couchbase` returns the same in `cause`, `causeHost` and
 `causeDetail`.
 
+### UNKNOWN status
+
+With the cause `tls` or `auth` the cluster is alive and only rejects the observer, for
+example after a CA change or in the middle of a password rotation. The status is then
+`UNKNOWN`, not `DOWN`:
+
+- **Primary**: no switch while the status is `UNKNOWN`, and the failover countdown resets. A
+  real outage after it waits the full failover delay.
+- **Secondary**: a pending switch stays on hold.
+- `/health/couchbase` returns 200. `observer_couchbase_up` has no series, so
+  `CouchbaseSustainedDown` stays silent and `ObserverRejectedByCluster` fires after 1 min.
+
+A real outage that starts during this time is not hidden: a node that does not accept TCP
+gives `refused` or `timeout`, and the status is `DOWN`. One limit: a frozen
+node that still accepts TCP can stay hidden behind the login error of another node, because
+the SDK reports one error for the whole cluster. Fix a broken login or TLS setup quickly.
+
 Note: `observer_couchbase_up{region}` reports the ACTIVE cluster only: `--conn` until a
 switch, `--secondary-conn` after one (or after an already-switched state adopted at boot).
 The abandoned cluster's series is dropped on the switch, so it cannot sit at `0` forever

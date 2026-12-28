@@ -185,3 +185,70 @@ func TestLoopReportsCause(t *testing.T) {
 	}
 	wantSeries(t, "observer_connection_error")
 }
+
+// Covers a rotation where the user and the password file change at different
+// moments: the logins fail for a while, then work again.
+func TestLoopRejectedPrimaryNeverSwitches(t *testing.T) {
+	for _, cause := range []svchealth.Cause{svchealth.CauseTLS, svchealth.CauseAuth} {
+		t.Run(string(cause), func(t *testing.T) {
+			f := newLoopFixture(t)
+			f.primary.up.Store(false)
+			f.primary.diag = svchealth.Diagnosis{Cause: cause, Detail: "rejected"}
+			for i := range 100 {
+				f.tickAt(i * 5)
+			}
+			if f.act.Called || f.machine.Switched() {
+				t.Fatal("switched because of the observer's own problem")
+			}
+			f.primary.up.Store(true)
+			f.tickAt(500)
+			wantSeries(t, "observer_sustained_down_seconds", "observer_sustained_down_seconds 0")
+		})
+	}
+}
+
+func TestLoopUnknownSecondaryHoldsSwitch(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	f.secondary.up.Store(false)
+	f.secondary.diag = svchealth.Diagnosis{Cause: svchealth.CauseTLS, Detail: "rejected"}
+	f.tickAt(0)
+	f.tickAt(30)
+	if f.act.Called {
+		t.Fatal("switched into a secondary that rejects the observer")
+	}
+	if !strings.Contains(f.log.String(), "Switch held - secondary not ready (UNKNOWN)") {
+		t.Errorf("no switch_held line:\n%s", f.log.String())
+	}
+}
+
+func TestLoopUnknownDropsCouchbaseUp(t *testing.T) {
+	f := newLoopFixture(t)
+	f.tickAt(0)
+	f.primary.up.Store(false)
+	f.primary.diag = svchealth.Diagnosis{Cause: svchealth.CauseAuth, Detail: "rejected"}
+	f.tickAt(5)
+	wantSeries(t, "observer_couchbase_up")
+	if !strings.Contains(f.log.String(), "primary UNKNOWN - the cluster rejects the observer (auth); no switch while this lasts") {
+		t.Errorf("no UNKNOWN health line:\n%s", f.log.String())
+	}
+	f.primary.up.Store(true)
+	f.tickAt(10)
+	wantSeries(t, "observer_couchbase_up", `observer_couchbase_up{region="region-a"} 1`)
+}
+
+// The login fails between short outages, as in a rolling restart after a rotation.
+func TestLoopRejectionBetweenOutagesNeverSwitches(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	for i := range 60 {
+		f.primary.diag = svchealth.Diagnosis{Cause: svchealth.CauseRefused, Detail: "refused"}
+		if i%6 == 5 {
+			f.primary.diag = svchealth.Diagnosis{Cause: svchealth.CauseAuth, Detail: "rejected"}
+		}
+		f.tickAt(i * 5)
+	}
+	if f.act.Called {
+		t.Fatal("separate outages of 25 s added up to a switch")
+	}
+}

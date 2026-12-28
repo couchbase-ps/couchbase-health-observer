@@ -81,11 +81,15 @@ func (l *loop) tick(ctx context.Context) {
 	metrics.LoopLastTick.Set(float64(l.now().Unix()))
 
 	// DEGRADED counts as up: the critical path is healthy (mirrors /health/couchbase 200).
-	up := 0.0
-	if rep.Status != "DOWN" {
-		up = 1.0
+	// UNKNOWN has no series: 0 or 1 would both claim something nobody measured.
+	switch rep.Status {
+	case svchealth.StatusUnknown:
+		metrics.CouchbaseUp.DeleteLabelValues(cluster.Region)
+	case "DOWN":
+		metrics.CouchbaseUp.WithLabelValues(cluster.Region).Set(0)
+	default:
+		metrics.CouchbaseUp.WithLabelValues(cluster.Region).Set(1)
 	}
-	metrics.CouchbaseUp.WithLabelValues(cluster.Region).Set(up)
 	for svc, sh := range rep.Services {
 		s := 0.0
 		if sh.Status == "UP" {
@@ -94,7 +98,8 @@ func (l *loop) tick(ctx context.Context) {
 		metrics.ServiceUp.WithLabelValues(svc).Set(s)
 	}
 	res := l.machine.Observe(rep.Status)
-	metrics.SustainedDownSeconds.Set(l.machine.DownSeconds(l.now()))
+	down := l.machine.DownSeconds(l.now())
+	metrics.SustainedDownSeconds.Set(down)
 
 	// DEBUG: one summary line per tick. TRACE: the full per-node breakdown
 	// (which node, which service): the per-endpoint detail lives here, no
@@ -116,9 +121,9 @@ func (l *loop) tick(ctx context.Context) {
 
 	// Health line: INFO on change, DEBUG steady. Carries switched + active_region.
 	l.log.Log(ctx, healthLevel(changed), "health",
-		"status", rep.Status, "reason", rep.Reason, "switch_required", res.SwitchRequired,
+		"status", rep.Status, "reason", rep.Reason, "cause", string(rep.Cause), "switch_required", res.SwitchRequired,
 		"switched", l.machine.Switched(), "active_region", cluster.Role,
-		"sustained_down_s", l.machine.DownSeconds(l.now()))
+		"sustained_down_s", down)
 	l.lastStatus = rep.Status
 
 	if res.SwitchRequired {
