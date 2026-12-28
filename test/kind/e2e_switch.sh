@@ -557,3 +557,68 @@ ROLL_AFTER_E="$(kubectl get deployment mock-app -o jsonpath='{.spec.template.met
 ROLL_B_AFTER_E="$(kubectl get deployment mock-app-b --namespace app-b -o jsonpath='{.spec.template.metadata.annotations.observer/restartedAt}')"
 [[ "$ROLL_B_AFTER_E" == "$ROLL_B_BEFORE_E" ]] || { echo "FAIL: webhook-only observer rolled mock-app-b"; exit 1; }
 echo "PASS: webhook-only observer POSTed the switch and left Kubernetes untouched"
+
+# Scenario F: a rotated Couchbase password reaches a RUNNING observer. A second
+# release watches the healthy region-b with its own user, whose password lives in a
+# Secret. Open connections survive a password change, so memcached is restarted to
+# force new ones: only the new password can bring the health back to UP.
+echo "== scenario F: rotate the password in the Secret, expect UP without a restart =="
+rotate_user() {
+  kubectl exec --namespace region-b region-b-0000 -c couchbase-server -- couchbase-cli user-manage \
+    -c 127.0.0.1 -u Administrator -p password --set --auth-domain local \
+    --rbac-username observer-rotate --rbac-password "$1" --roles 'data_reader[*]' >/dev/null
+}
+rotate_secret() {
+  kubectl create secret generic cb-rotate --from-literal=username=observer-rotate \
+    --from-literal=password="$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+# Without the pause the operator could remove a user it does not manage.
+kubectl patch couchbasecluster region-b --namespace region-b \
+  --type=merge -p '{"spec":{"paused":true}}'
+rotate_user first-password
+rotate_secret first-password
+helm upgrade --install observer-rotate "$ROOT/charts/couchbase-health-observer" \
+  --namespace default --set fullnameOverride=observer-rotate \
+  --set image.repository=couchbase-health-observer --set image.tag=dev --set image.pullPolicy=Never \
+  --set actuators=webhook --set webhook.url=http://webhook-receiver:8080/hook \
+  --set couchbase.connString=couchbase://region-b-srv.region-b.svc --set couchbase.bucket=observer \
+  --set couchbase.existingSecret=cb-rotate --set detector.logLevel=debug \
+  --wait --timeout 3m
+
+kubectl port-forward deployment/observer-rotate 18081:8080 >/tmp/pf-rotate.log 2>&1 &
+PF_ROTATE=$!
+rotate_status() { curl -s http://localhost:18081/health/couchbase | grep -o '"status":"[A-Z]*"' | head -1; }
+wait_rotate_up() {
+  for _ in $(seq 1 30); do
+    [[ "$(rotate_status)" == '"status":"UP"' ]] && return 0
+    sleep 2
+  done
+  echo "FAIL: $1"
+  kubectl logs deployment/observer-rotate --tail=100 || true
+  kill "$PF_ROTATE" 2>/dev/null || true
+  exit 1
+}
+wait_rotate_up "observer-rotate never reached UP with the first password"
+
+rotate_user second-password
+rotate_secret second-password
+RELOADED=0
+for _ in $(seq 1 90); do # the kubelet refreshes a mounted Secret about once a minute
+  if kubectl logs deployment/observer-rotate 2>/dev/null | grep -q "Reloaded Couchbase password from file"; then
+    RELOADED=1; break
+  fi
+  sleep 2
+done
+[[ "$RELOADED" == "1" ]] || {
+  echo "FAIL: the observer never reloaded the rotated password"
+  kubectl logs deployment/observer-rotate --tail=100 || true
+  exit 1
+}
+kubectl exec --namespace region-b region-b-0000 -c couchbase-server -- pkill memcached
+sleep 15 # every connection opened with the first password is gone
+wait_rotate_up "observer-rotate did not log in with the rotated password"
+kill "$PF_ROTATE" 2>/dev/null || true
+RESTARTS_F="$(kubectl get pod -l app.kubernetes.io/instance=observer-rotate -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')"
+[[ "$RESTARTS_F" == "0" ]] || { echo "FAIL: observer-rotate restarted (restartCount=$RESTARTS_F)"; exit 1; }
+helm uninstall observer-rotate --namespace default >/dev/null
+echo "PASS: rotated password applied without a restart"

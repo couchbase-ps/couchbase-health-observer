@@ -77,6 +77,9 @@ as files, one value per file, and passes the paths (`--user-file`, `--pass-file`
 The webhook credentials behave the same way through `webhook.existingSecret`. For a
 token-only webhook, set `webhook.headersKey` and set `usernameKey` and `passwordKey` to `""`.
 
+A rotated Secret or file reaches the running observer without a restart, on the next loop
+cycle after Kubernetes or the injector updates the file.
+
 ### With HashiCorp Vault
 
 **Vault Secrets Operator.** The operator writes a Kubernetes Secret. Point

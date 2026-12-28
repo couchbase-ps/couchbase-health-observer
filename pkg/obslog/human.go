@@ -157,6 +157,10 @@ func renderEvent(event string, f map[string]slog.Value) (component, message stri
 			at("count"), at("namespaces"))
 	case "liveness_window_tight":
 		return "observer", fmt.Sprintf("Liveness window tight: 2x probe-timeout %s >= 3x interval %s", at("twice_probe_timeout"), at("window"))
+	case "credentials_reloaded":
+		return "observer", fmt.Sprintf("Reloaded %s from file", at("name"))
+	case "credentials_reload_failed":
+		return "observer", fmt.Sprintf("Cannot reload %s, keeping the last value: %s", at("name"), at("err"))
 	case "secondary_connect_failed":
 		return "observer", fmt.Sprintf("Secondary connect failed (treated as DOWN): %s", at("err"))
 	case "probe_target":

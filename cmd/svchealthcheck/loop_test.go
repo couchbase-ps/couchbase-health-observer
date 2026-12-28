@@ -66,6 +66,7 @@ func newLoopFixture(t *testing.T) *loopFixture {
 		machine:       state.New(state.Config{FailoverDelay: 30 * time.Second, Now: now}),
 		deps:          switchDeps{Act: f.act, Log: log},
 		failoverDelay: 30 * time.Second,
+		reload:        &reloader{log: log, now: now},
 		hb:            &probes.Heartbeat{},
 		firstEval:     &atomic.Bool{},
 		log:           log,

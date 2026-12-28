@@ -89,3 +89,42 @@ func TestResolveBadFile(t *testing.T) {
 		}
 	}
 }
+
+func TestReload(t *testing.T) {
+	p := write(t, "a\n")
+	v, err := Resolve(Spec{Name: "Couchbase password", File: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(name string, change func(), wantChanged, wantErr bool, want string) {
+		t.Helper()
+		change()
+		changed, err := v.Reload()
+		if changed != wantChanged || (err != nil) != wantErr || v.Get() != want {
+			t.Errorf("%s: changed=%v err=%v value=%q, want changed=%v err=%v value=%q",
+				name, changed, err, v.Get(), wantChanged, wantErr, want)
+		}
+	}
+	set := func(s string) func() {
+		return func() {
+			if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	step("no change", func() {}, false, false, "a")
+	step("new value", set("b\n"), true, false, "b")
+	step("emptied keeps the last value", set(""), false, true, "b")
+	step("removed keeps the last value", func() { os.Remove(p) }, false, true, "b")
+	step("back with a new value", set("c"), true, false, "c")
+}
+
+func TestReloadWithoutFile(t *testing.T) {
+	v, err := Resolve(Spec{Name: "x", Flag: "f"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := v.Reload(); changed || err != nil || v.Get() != "f" {
+		t.Errorf("changed=%v err=%v value=%q, want an untouched flag value", changed, err, v.Get())
+	}
+}
