@@ -141,10 +141,10 @@ func main() {
 	}
 
 	// Liveness (/healthz) trips when the loop goes 3*interval without a tick. A
-	// switching tick runs the primary ping, then the secondary ping (each bounded
-	// by probe-timeout), then the webhook delivery, so ALL of that lands in one
-	// tick. Warn on the SUM when the webhook actuator is on; the probe pair alone
-	// is the whole budget otherwise.
+	// switching tick checks both clusters at the same time (the pings, then the cause
+	// of a DOWN, each bounded by probe-timeout), then delivers the webhook, so ALL of
+	// that lands in one tick. Warn on the SUM when the webhook actuator is on; the
+	// check alone is the whole budget otherwise.
 	probeBudget := 2 * (*probeTimeout)
 	window := 3 * (*interval)
 	if acts.Webhook {

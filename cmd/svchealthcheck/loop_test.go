@@ -23,6 +23,7 @@ type fakeProber struct {
 	up    atomic.Bool
 	calls atomic.Int32
 	diag  svchealth.Diagnosis // what Diagnose reports while up is false
+	delay time.Duration       // how long one Probe takes
 }
 
 func (f *fakeProber) Diagnose(context.Context, []string) svchealth.Diagnosis { return f.diag }
@@ -35,6 +36,7 @@ func newFake(up bool) *fakeProber {
 
 func (f *fakeProber) Probe(context.Context) ([]svchealth.Probe, error) {
 	f.calls.Add(1)
+	time.Sleep(f.delay)
 	return []svchealth.Probe{{Service: "kv", Host: "10.0.0.1", OK: f.up.Load()}}, nil
 }
 
@@ -49,7 +51,7 @@ type loopFixture struct {
 
 func newLoopFixture(t *testing.T) *loopFixture {
 	t.Helper()
-	for _, v := range []*prometheus.GaugeVec{metrics.CouchbaseUp, metrics.ServiceUp, metrics.ActiveRegion, metrics.ConnectionError} {
+	for _, v := range []*prometheus.GaugeVec{metrics.CouchbaseUp, metrics.ServiceUp, metrics.ActiveRegion, metrics.ConnectionError, metrics.SecondaryUp} {
 		v.Reset()
 	}
 	f := &loopFixture{
@@ -274,4 +276,73 @@ func TestLoopObserveOnly(t *testing.T) {
 	if !strings.Contains(log, "(active; observe only)") {
 		t.Errorf("the DOWN line does not say observe only:\n%s", log)
 	}
+}
+
+func TestLoopChecksSecondaryEveryTick(t *testing.T) {
+	f := newLoopFixture(t)
+	f.secondary.up.Store(false)
+	f.secondary.diag = svchealth.Diagnosis{Cause: svchealth.CauseRefused, Host: "10.1.0.1:11210", Detail: "connection refused"}
+	f.tickAt(0)
+	wantSeries(t, "observer_secondary_up", "observer_secondary_up 0")
+	wantSeries(t, "observer_connection_error", `observer_connection_error{cause="refused",cluster="secondary"} 1`)
+	if !strings.Contains(f.log.String(), "Cannot use secondary (10.1.0.1): refused") {
+		t.Errorf("the secondary cause is not logged:\n%s", f.log.String())
+	}
+	f.secondary.up.Store(true)
+	f.tickAt(5)
+	wantSeries(t, "observer_secondary_up", "observer_secondary_up 1")
+	wantSeries(t, "observer_connection_error")
+}
+
+func TestLoopSwitchTickChecksSecondaryOnce(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	f.tickAt(0)
+	f.tickAt(30)
+	if !f.act.Called || f.secondary.calls.Load() != 2 {
+		t.Errorf("switched=%v with %d secondary checks in 2 ticks, want one per tick", f.act.Called, f.secondary.calls.Load())
+	}
+}
+
+func TestLoopWithoutSecondaryExportsNoSeries(t *testing.T) {
+	f := newLoopFixture(t)
+	f.loop.secondary = clusterRef{Role: "secondary", Region: "none"}
+	f.tickAt(0)
+	wantSeries(t, "observer_secondary_up")
+}
+
+// A secondary the SDK could not even connect to is configured, but not ready.
+func TestLoopUncheckableSecondaryIsNotReady(t *testing.T) {
+	f := newLoopFixture(t)
+	f.loop.secondary.Prober = nil
+	f.tickAt(0)
+	wantSeries(t, "observer_secondary_up", "observer_secondary_up 0")
+}
+
+func TestLoopChecksClustersInParallel(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.delay, f.secondary.delay = 100*time.Millisecond, 100*time.Millisecond
+	start := time.Now()
+	f.tickAt(0)
+	if f.secondary.calls.Load() != 1 {
+		t.Fatal("the secondary was not checked")
+	}
+	if took := time.Since(start); took >= 180*time.Millisecond {
+		t.Errorf("tick took %s, want both checks at the same time", took)
+	}
+}
+
+func TestLoopAfterSwitchChecksOnlyActive(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	f.primary.diag = svchealth.Diagnosis{Cause: svchealth.CauseTimeout, Detail: "timeout"}
+	f.tickAt(0)
+	f.tickAt(30)
+	before := f.primary.calls.Load()
+	f.tickAt(35)
+	if n := f.primary.calls.Load() - before; n != 0 {
+		t.Errorf("%d checks of the old primary after the switch", n)
+	}
+	wantSeries(t, "observer_secondary_up")
+	wantSeries(t, "observer_connection_error")
 }
