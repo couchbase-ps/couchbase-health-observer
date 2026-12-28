@@ -2,6 +2,11 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: version bump (2026-12-28)
+
+Chart + appVersion 0.6.0, `deploy/k8s` regenerated. Next: tag v0.6.0 (Tayeb approves first),
+then prepend behaviour changes to the GitHub release body (git-cliff lists commits only).
+
 ## v0.6.0: docs (2026-12-28, #58)
 
 Role: `data_reader[bucket]` alone passes kv/query/search/analytics pings (checked, Server
