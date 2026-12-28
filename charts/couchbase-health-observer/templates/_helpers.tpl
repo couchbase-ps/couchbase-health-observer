@@ -104,10 +104,25 @@ is a failure that only shows up during a live switch. rbac.namespaces overrides.
 {{- default (printf "%s-credentials" (include "observer.fullname" .)) .Values.webhook.existingSecret -}}
 {{- end -}}
 
+{{/* Where the container finds the credential files. credentialsDir wins: something else writes them. */}}
+{{- define "observer.credentialsDir" -}}
+{{- default "/etc/observer/credentials" .Values.couchbase.credentialsDir -}}
+{{- end -}}
+
+{{- define "observer.webhookCredentialsDir" -}}
+{{- default "/etc/observer/webhook-credentials" .Values.webhook.credentialsDir -}}
+{{- end -}}
+
+{{/* "true" when a Secret must be mounted for the webhook. */}}
+{{- define "observer.mountsWebhookSecret" -}}
+{{- if and (eq (include "observer.hasWebhookActuator" .) "true") (not .Values.webhook.credentialsDir) (or .Values.webhook.existingSecret .Values.webhook.username .Values.webhook.password) -}}true
+{{- end -}}
+{{- end -}}
+
 {{/* The chart creates a Secret only for credentials given inline. */}}
 {{- define "observer.createsSecret" -}}
-{{- if not .Values.couchbase.existingSecret -}}true
-{{- else if and (eq (include "observer.hasWebhookActuator" .) "true") (not .Values.webhook.existingSecret) (or .Values.webhook.username .Values.webhook.password) -}}true
+{{- if not (or .Values.couchbase.existingSecret .Values.couchbase.credentialsDir) -}}true
+{{- else if and (eq (include "observer.hasWebhookActuator" .) "true") (not (or .Values.webhook.existingSecret .Values.webhook.credentialsDir)) (or .Values.webhook.username .Values.webhook.password) -}}true
 {{- end -}}
 {{- end -}}
 
