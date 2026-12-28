@@ -2,6 +2,14 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: secondary checked every cycle (2026-12-28, #56)
+
+`checkSecondary` runs parallel to active check, `reportSecondary` sets metric + cause;
+`trySwitch` uses that result, no second probe on switch tick. `SecondaryUp` = GaugeVec without
+labels so series can be absent (no secondary, observe-only, after switch). Stale series drop
+moved into `followSecondary`. Alerts: `ObserverSecondaryNotReady` new;
+`ObserverSwitchHeldSecondaryDown` could NEVER fire (`and` without `on()`, `region` label), fixed.
+
 ## v0.6.0: observe-only loop (2026-12-28, #55)
 
 Loop always runs. No actuator = no switch, no countdown events, health line `observe only`.

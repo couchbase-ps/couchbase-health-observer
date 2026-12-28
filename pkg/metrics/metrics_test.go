@@ -10,7 +10,7 @@ func TestSeriesRegisteredAndSettable(t *testing.T) {
 	CouchbaseUp.WithLabelValues("region-a").Set(1)
 	ServiceUp.WithLabelValues("kv").Set(1)
 	SustainedDownSeconds.Set(0)
-	SecondaryUp.Set(1)
+	SecondaryUp.WithLabelValues().Set(1)
 	ActiveRegion.WithLabelValues("region-a").Set(1)
 	FailoverTotal.Add(0)
 

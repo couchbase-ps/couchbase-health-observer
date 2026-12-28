@@ -68,6 +68,11 @@ func (l *loop) followSecondary() {
 	l.onSecondary = true
 	l.active.Set(l.secondary.Prober)
 	l.lastHosts = nil
+	// Nobody checks the primary or the readiness of a secondary any more, so a series
+	// left behind would keep its last value forever and alert about it.
+	metrics.CouchbaseUp.DeleteLabelValues(l.primary.Region)
+	metrics.SetConnectionError(l.primary.Role, "")
+	metrics.SecondaryUp.DeleteLabelValues()
 	l.log.Info("probe_target", "target", l.secondary.Disp)
 }
 
@@ -75,8 +80,10 @@ func (l *loop) tick(ctx context.Context) {
 	l.hb.Tick()
 	l.reload.run()
 	cluster := l.current()
+	secondary := l.checkSecondary(ctx) // runs at the same time as the check below
 	rep, probeSet := svchealth.Evaluate(ctx, l.active, l.critical, l.now().UTC().Format(time.RFC3339))
 	l.reportCause(cluster, rep)
+	secStatus := l.reportSecondary(<-secondary)
 	l.firstEval.Store(true)
 	metrics.LoopLastTick.Set(float64(l.now().Unix()))
 
@@ -127,8 +134,43 @@ func (l *loop) tick(ctx context.Context) {
 	l.lastStatus = rep.Status
 
 	if res.SwitchRequired && l.acts.Any() {
-		l.trySwitch(ctx, rep, sortedHosts(cur))
+		l.trySwitch(ctx, rep, secStatus, sortedHosts(cur))
 	}
+}
+
+// checkSecondary checks the switch target in the background, so a problem there is
+// known before an outage. The channel gives nil when there is no target: observe
+// only, no --secondary-conn, or the secondary is already the active cluster.
+func (l *loop) checkSecondary(ctx context.Context) <-chan *svchealth.Report {
+	ch := make(chan *svchealth.Report, 1)
+	switch {
+	case !l.acts.Any() || l.secondary.Conn == "" || l.onSecondary:
+		ch <- nil
+	case l.secondary.Prober == nil:
+		ch <- &svchealth.Report{Status: "DOWN"}
+	default:
+		checkedAt := l.now().UTC().Format(time.RFC3339)
+		go func() {
+			rep, _ := svchealth.Evaluate(ctx, l.secondary.Prober, l.critical, checkedAt)
+			ch <- &rep
+		}()
+	}
+	return ch
+}
+
+// reportSecondary puts the secondary check in the metrics and the log, and returns
+// its status ("" when there was no check).
+func (l *loop) reportSecondary(rep *svchealth.Report) string {
+	if rep == nil {
+		return ""
+	}
+	l.reportCause(l.secondary, *rep)
+	up := 0.0
+	if secondaryReady(rep.Status) {
+		up = 1.0
+	}
+	metrics.SecondaryUp.WithLabelValues().Set(up)
+	return rep.Status
 }
 
 // reportCause puts the connection cause of a cluster in the metric and the log.
@@ -166,22 +208,11 @@ func (l *loop) logClusterMap(role string, cur map[string]struct{}) {
 }
 
 // trySwitch performs the due switch, unless the secondary cannot take it.
-func (l *loop) trySwitch(ctx context.Context, rep svchealth.Report, primaryNodes string) {
+func (l *loop) trySwitch(ctx context.Context, rep svchealth.Report, secStatus, primaryNodes string) {
 	if l.secondary.Conn == "" {
 		l.log.Warn("switch_skipped", "reason", "secondary_conn_empty")
 		return
 	}
-	secStatus := "DOWN"
-	if l.secondary.Prober != nil {
-		secRep, _ := svchealth.Evaluate(ctx, l.secondary.Prober, l.critical, l.now().UTC().Format(time.RFC3339))
-		l.reportCause(l.secondary, secRep)
-		secStatus = secRep.Status
-	}
-	secUp := 0.0
-	if secondaryReady(secStatus) {
-		secUp = 1.0
-	}
-	metrics.SecondaryUp.Set(secUp)
 	if !secondaryReady(secStatus) {
 		l.log.Warn("switch_held", "reason", "secondary_not_ready", "secondary_status", secStatus)
 		return
@@ -208,11 +239,5 @@ func (l *loop) trySwitch(ctx context.Context, rep svchealth.Report, primaryNodes
 		l.log.Info("probe_target_held", "reason", "dry_run", "using", l.primary.Disp)
 		return
 	}
-	// The primary is not probed any more, so leaving its couchbase_up
-	// series behind would pin it at 0 forever and keep
-	// CouchbaseSustainedDown firing about a cluster nobody watches.
-	// observer_active_region is what reports the switch itself.
-	metrics.CouchbaseUp.DeleteLabelValues(l.primary.Region)
-	metrics.SetConnectionError(l.primary.Role, "")
 	l.followSecondary()
 }

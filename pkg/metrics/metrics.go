@@ -55,8 +55,8 @@ var (
 		"Total actuation errors.")
 	LastActuationSuccess = gauge("observer_last_actuation_success_timestamp_seconds",
 		"Unix time of the last successful actuation.")
-	SecondaryUp = gauge("observer_secondary_up",
-		"Secondary region readiness at last check (1=UP, 0=not; switch is held when 0).")
+	SecondaryUp = gaugeVec("observer_secondary_up",
+		"Secondary region readiness at last check (1=ready, 0=not; switch is held when 0). No series without a secondary to check.")
 	WebhookTotal = counterVec("observer_webhook_total",
 		"Webhook deliveries by outcome (ok = 2xx, error = exhausted retries).", "result")
 	WebhookLastSuccess = gauge("observer_webhook_last_success_timestamp_seconds",
