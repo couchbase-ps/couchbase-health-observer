@@ -26,6 +26,7 @@ import (
 
 	"github.com/couchbase/gocb/v2"
 	"github.com/couchbaselabs/couchbase-health-observer/pkg/actuator"
+	"github.com/couchbaselabs/couchbase-health-observer/pkg/creds"
 	"github.com/couchbaselabs/couchbase-health-observer/pkg/metrics"
 	"github.com/couchbaselabs/couchbase-health-observer/pkg/notify"
 	"github.com/couchbaselabs/couchbase-health-observer/pkg/obslog"
@@ -42,8 +43,10 @@ func main() {
 	actuatorList := flag.String("actuators", "", "comma-separated actions on a switch: k8s, webhook (empty = observe only)")
 	conn := flag.String("conn", "couchbase://localhost", "connection string")
 	bucket := flag.String("bucket", "travel-sample", "bucket for KV ping")
-	user := flag.String("user", "Administrator", "admin user")
-	pass := flag.String("pass", "password", "admin pass")
+	user := flag.String("user", "", "Couchbase user (or env CB_USER; default Administrator)")
+	pass := flag.String("pass", "", "Couchbase password (or env CB_PASS; default password)")
+	userFile := flag.String("user-file", "", "file holding the Couchbase user")
+	passFile := flag.String("pass-file", "", "file holding the Couchbase password")
 	critical := flag.String("critical", "kv", "comma-separated critical services")
 	addr := flag.String("addr", ":8080", "listen address")
 	interval := flag.Duration("interval", 5*time.Second, "active poll interval")
@@ -62,6 +65,9 @@ func main() {
 	webhookPass := flag.String("webhook-pass", "", "webhook basic-auth password (or env WEBHOOK_PASS)")
 	var webhookHeaders stringList
 	flag.Var(&webhookHeaders, "webhook-header", "extra request header \"Key: Value\"; repeatable (or env WEBHOOK_HEADER, one per line)")
+	webhookUserFile := flag.String("webhook-user-file", "", "file holding the webhook basic-auth user")
+	webhookPassFile := flag.String("webhook-pass-file", "", "file holding the webhook basic-auth password")
+	webhookHeaderFile := flag.String("webhook-header-file", "", "file holding extra request headers, one \"Key: Value\" per line")
 	webhookTimeout := flag.Duration("webhook-timeout", 3*time.Second, "per-attempt webhook timeout; keep (retries+1)*timeout + backoff < 3*interval")
 	webhookRetries := flag.Int("webhook-retries", 2, "extra webhook attempts after the first")
 	webhookCACert := flag.String("webhook-ca-cert", "", "path to a PEM CA cert to trust for the webhook TLS connection")
@@ -83,10 +89,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	primaryCreds, err := resolvePrimary(*user, *pass, *userFile, *passFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	// Every webhook input is validated here, at parse time. Doing it later (next
 	// to the notifier assembly) meant a malformed header or an unreadable CA only
 	// failed after gocb.Connect, WaitUntilReady, the HTTP server start and the
 	// ConfigMap reconcile.
+	var webhookCreds credPair
 	var webhookParsedHeaders []notify.Header
 	var webhookClient *http.Client
 	if acts.Webhook {
@@ -94,7 +106,19 @@ func main() {
 			fmt.Fprintln(os.Stderr, "--actuators includes webhook but --webhook-url is empty")
 			os.Exit(2)
 		}
-		webhookParsedHeaders, err = resolveHeaders(webhookHeaders, "WEBHOOK_HEADER")
+		webhookCreds, err = resolvePair(
+			creds.Spec{Name: "webhook user", Flag: *webhookUser, Env: "WEBHOOK_USER", File: *webhookUserFile},
+			creds.Spec{Name: "webhook password", Flag: *webhookPass, Env: "WEBHOOK_PASS", File: *webhookPassFile})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		headerValue, err := creds.Resolve(creds.Spec{Name: "webhook headers", Env: "WEBHOOK_HEADER", File: *webhookHeaderFile})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		webhookParsedHeaders, err = resolveHeaders(webhookHeaders, headerValue)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -133,7 +157,7 @@ func main() {
 	}
 
 	cluster, err := gocb.Connect(*conn, gocb.ClusterOptions{
-		Authenticator:  gocb.PasswordAuthenticator{Username: *user, Password: *pass},
+		Authenticator:  primaryCreds.authenticator(),
 		SecurityConfig: sec,
 	})
 	if err != nil {
@@ -271,7 +295,7 @@ func main() {
 	var secondaryProber *svchealth.GocbProber
 	if *secondary != "" {
 		if sc, err := gocb.Connect(*secondary, gocb.ClusterOptions{
-			Authenticator:  gocb.PasswordAuthenticator{Username: *user, Password: *pass},
+			Authenticator:  primaryCreds.authenticator(),
 			SecurityConfig: sec,
 		}); err == nil {
 			sb := sc.Bucket(*bucket)
@@ -314,7 +338,7 @@ func main() {
 	var notifier notify.Notifier
 	if acts.Webhook {
 		headers, client := webhookParsedHeaders, webhookClient // validated at startup
-		whUser := resolveCred(*webhookUser, "WEBHOOK_USER")
+		whUser := webhookCreds.User.Get()
 		if *webhookSkipVerify {
 			logger.Warn("webhook_insecure", "url", notify.RedactURL(*webhookURL))
 		}
@@ -325,7 +349,7 @@ func main() {
 		logger.Info("webhook_target", "url", notify.RedactURL(*webhookURL), "auth", authSummary(whUser, headers),
 			"verify", verify, "timeout", *webhookTimeout, "retries", *webhookRetries)
 		notifier = &notify.HTTP{
-			URL: *webhookURL, User: whUser, Pass: resolveCred(*webhookPass, "WEBHOOK_PASS"),
+			URL: *webhookURL, User: whUser, Pass: webhookCreds.Pass.Get(),
 			Headers: headers, Client: client, Retries: *webhookRetries,
 			DryRun: *dryRun, Log: logger,
 		}

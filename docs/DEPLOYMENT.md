@@ -97,9 +97,24 @@ webhook-only observer reads no ConfigMap and needs no ServiceAccount permissions
 Webhook actuator: `--webhook-url` (required with `webhook`), `--webhook-user`,
 `--webhook-pass`, `--webhook-header` (`"Key: Value"`, repeatable), `--webhook-timeout`
 (default `3s`), `--webhook-retries` (default `2`), `--webhook-ca-cert`,
-`--webhook-skip-verify`. Keep the credentials in a Secret and pass them as the
-`WEBHOOK_USER`, `WEBHOOK_PASS` and `WEBHOOK_HEADER` (one `Key: Value` per line)
-environment variables instead of Deployment args.
+`--webhook-skip-verify`.
+
+### Credentials
+
+Every credential comes from a flag, an environment variable or a file:
+
+| Credential | Flag | Environment | File |
+|---|---|---|---|
+| Couchbase user | `--user` | `CB_USER` | `--user-file` |
+| Couchbase password | `--pass` | `CB_PASS` | `--pass-file` |
+| Webhook user | `--webhook-user` | `WEBHOOK_USER` | `--webhook-user-file` |
+| Webhook password | `--webhook-pass` | `WEBHOOK_PASS` | `--webhook-pass-file` |
+| Webhook headers | `--webhook-header` | `WEBHOOK_HEADER` | `--webhook-header-file` |
+
+A file holds one value (the header file: one `Key: Value` per line), and one trailing
+line break is ignored. A flag wins over the environment variable. A file next to either
+one, a missing file or an empty file stops the observer at startup with a clear message.
+Use files on Kubernetes: the chart does, and its README covers HashiCorp Vault.
 
 Budget the webhook against the liveness window: a switching tick runs both probes and
 the delivery, so keep `2*probe-timeout + (retries+1)*webhook-timeout + backoff` under

@@ -153,7 +153,8 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | `--actuators` | (empty) | what to do on a switch: `k8s`, `webhook`, or `k8s,webhook`; empty = observe only |
 | `--conn` | `couchbase://localhost` | connection string of the primary |
 | `--bucket` | `travel-sample` | bucket used for the KV ping |
-| `--user` / `--pass` | `Administrator` / `password` | cluster admin credentials |
+| `--user` / `--pass` | `Administrator` / `password` | Couchbase credentials (or env `CB_USER` / `CB_PASS`) |
+| `--user-file` / `--pass-file` | (empty) | the same credentials read from files, one value per file |
 | `--critical` | `kv` | comma-separated services that drive the global verdict |
 | `--tls-cert-path` | (empty) | PEM CA cert to trust for `couchbases://` TLS |
 | `--tls-skip-verify` | `false` | skip TLS server-cert verification (insecure); wins over `--tls-cert-path` if both set |
@@ -170,6 +171,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | `--webhook-user` | (empty) | webhook basic-auth user (or env `WEBHOOK_USER`) |
 | `--webhook-pass` | (empty) | webhook basic-auth password (or env `WEBHOOK_PASS`) |
 | `--webhook-header` | (empty) | extra request header `"Key: Value"`; repeatable (or env `WEBHOOK_HEADER`, one per line) |
+| `--webhook-user-file` / `--webhook-pass-file` / `--webhook-header-file` | (empty) | the same webhook credentials read from files; the header file holds one header per line |
 | `--webhook-timeout` | `3s` | per-attempt webhook timeout; keep `2*probe-timeout + (retries+1)*timeout + backoff` under `3*interval` |
 | `--webhook-retries` | `2` | extra webhook attempts after the first |
 | `--webhook-ca-cert` | (empty) | PEM CA cert to trust for the webhook TLS connection |
@@ -184,9 +186,9 @@ not block it), and with `webhook` as the only actuator the latch follows the
 webhook result, so a dropped POST still retries next tick. Empty (the default)
 observes only.
 
-Keep webhook credentials out of the command line: pass them through the
-`WEBHOOK_USER`, `WEBHOOK_PASS` and `WEBHOOK_HEADER` environment variables, sourced
-from a Secret (see `deploy/k8s/README.md`).
+Keep credentials out of the command line: use the file flags, or the environment
+variables. A flag wins over the environment variable. A file next to either one is a
+startup error. The Helm chart always mounts files.
 
 One observer can drive several namespaces in one switch. Qualified and unqualified
 entries mix freely, so an existing single-namespace config keeps working:

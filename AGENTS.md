@@ -28,6 +28,7 @@ Two actuators, picked by `--actuators` (`k8s`, `webhook`, `k8s,webhook`; empty =
 ```text
 pkg/svchealth/        SDK per-service health detector (types, prober, active-cluster prober, Compute, HTTP handler)
 cmd/svchealthcheck/   server exposing /health/couchbase (+ --actuators wiring, runSwitch)
+pkg/creds/            one credential from flag/env/file
 pkg/notify/           switch webhook: Event payload, Notifier iface, HTTP notifier (auth/headers/retries/TLS)
 deploy/compose/       5-node Couchbase EE 8.0.1 harness for the compose detector stack
 charts/couchbase-health-observer/  observer Helm chart. Single source of truth for the k8s shape. OCI to ghcr.io/couchbase-ps/charts on vX.Y.Z + .tgz on the release. version = appVersion = image tag.
@@ -46,7 +47,7 @@ HANDOFF.md            running progress log — READ THIS to see what is done and
 - **Frequent commits**, one logical step each. **Rebase, never merge** (linear history).
 - **Commit convention: gitmoji** (not Conventional Commits). Subject = `<emoji>(scope) #<issue>: <desc>` (scope and `#issue` optional), e.g. `✨(svchealth) #1: per-service rollup`, `🐛(eks-demo) #6: ...`, `📝 #5: ...`, `🎉 bootstrap`. Map: ✨ feature, 🐛 fix, 📝 docs, ✅ tests, ♻️ refactor, ⚡️ perf, 👷 CI, 🐳 docker/build, 🔧 tooling/config, 🎉 project init, 💥 breaking. `cliff.toml` groups these for the changelog (git-cliff); releases are cut by pushing a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
 - Integration tests build-tagged `//go:build integration`, need compose cluster up.
-- Chart change = assertion first in `test/helm/render.sh`, then template, then `hack/render-manifests.sh`, then commit the regenerated `deploy/k8s`. Credentials never in args: `--pass=$(CB_PASS)` + Secret env, Kubernetes expands `$(VAR)`. RBAC = ClusterRole + RoleBinding per derived namespace, never ClusterRoleBinding. Repo is public: no customer name or value in the chart.
+- Chart change = assertion first in `test/helm/render.sh`, then template, then `hack/render-manifests.sh`, then commit the regenerated `deploy/k8s`. Credentials never in args or env: Secret mounted as files + `--pass-file`; `credentialsDir` = files written by injector, no Secret; never `subPath` (never updates). RBAC = ClusterRole + RoleBinding per derived namespace, never ClusterRoleBinding. Repo is public: no customer name or value in the chart.
 - **Docs stay compressed.** `AGENTS.md`, `CLAUDE.md`, `HANDOFF.md` maintained in caveman-speak (terse, articles/filler dropped, code/commands/paths/tables exact). After editing any of them, recompress: `/caveman:compress <file>` if the caveman skill is available, else compress inline by hand. No `.original.md` backups — git is the history.
 
 ## Workflow
@@ -71,7 +72,7 @@ test/compose/tls_e2e.sh                        # TLS e2e: cert-path + skip-verif
 `--log-level trace|debug|info|warn|error` (default `info`). Human-readable lines via a custom slog handler (`pkg/obslog` `NewHuman`): `HH:mm:ss.SSS LEVEL <component> <prose>` (components: observer/health/failover/actuator/cluster/probe/webhook). Events + levels + attrs unchanged, so a JSON handler is a later drop-in swap. INFO=state changes+switch actions; DEBUG=per-tick cluster detail; TRACE=per-endpoint ping. Events: `startup`, `active_config`, `adopt_switched`, `adopt_mixed`, `target_namespace_unpaired`, `liveness_window_tight`, `probe`, `health`, `cluster_detail`, `cluster_nodes`, `cluster_map[_change]`, `failover_countdown_start`, `switch_required/held/skipped`, `secondary_connect_failed`, `probe_target`, `probe_target_held`, `probe_target_unavailable`, `configmap_patch`, `deployment_roll`, `roll_only`, `roll_skipped`, `switched`, `switch_noop`, `actuation_error`, `webhook_target`, `webhook_called`, `webhook_retry`, `webhook_failed`, `webhook_dropped`, `webhook_dry_run`, `webhook_body`, `webhook_insecure`, `webhook_window_tight`.
 
 `--actuators=k8s,webhook`; empty = observe only.
-Webhook flags: `--webhook-url --webhook-user --webhook-pass --webhook-header (repeatable) --webhook-timeout --webhook-retries --webhook-ca-cert --webhook-skip-verify`. Creds also via `WEBHOOK_USER`/`WEBHOOK_PASS`/`WEBHOOK_HEADER`.
+Webhook flags: `--webhook-url --webhook-user --webhook-pass --webhook-header (repeatable) --webhook-timeout --webhook-retries --webhook-ca-cert --webhook-skip-verify`. Creds (`pkg/creds`): flag > env (`CB_USER`/`CB_PASS`/`WEBHOOK_USER`/`WEBHOOK_PASS`/`WEBHOOK_HEADER`) > default, or `--*-file`; file + flag/env = startup error; errors never show value.
 Payload (`pkg/notify` `Event`): `configmaps`/`deployments` = ns-qualified `ns/name`, k8s-actuator only, omitted otherwise. No `namespace` field.
 Switch latch follows whatever actuator can actually move the apps: k8s enabled -> latch = k8s result alone, webhook is then a notification only (its failure still errors + `observer_webhook_total{result=error}`, never blocks); webhook-only -> latch = webhook result (it IS the actuator) (#31, `runSwitch` in `cmd/svchealthcheck/switch.go`).
 

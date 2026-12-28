@@ -2,6 +2,16 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: credentials from files (2026-12-28, #50)
+
+`pkg/creds` `Resolve(Spec) (*Value, error)`: flag > env > default, or file. File + value =
+startup error. New `--user-file --pass-file --webhook-user-file --webhook-pass-file
+--webhook-header-file`, env `CB_USER`/`CB_PASS`. Chart: Secret mounted at
+`/etc/observer/credentials` (+ `webhook-credentials`), no `secretKeyRef`. New values
+`couchbase.credentialsDir`, `webhook.credentialsDir` (injector writes files, no Secret),
+`extraVolumes`, `extraVolumeMounts`. `webhook.headers` + `webhook.headersKey` = render fail
+(was silently ignored). `extraArgs` with `--user`/`--pass` now conflicts: startup error.
+
 ## v0.6.0: remove `--mode` (2026-12-28, #49)
 
 `--mode` + `mode_deprecated` event gone. `parseActuators(list) (Actuators, error)`.
