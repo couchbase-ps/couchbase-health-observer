@@ -2,6 +2,13 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: separate secondary credentials (2026-12-28, #52)
+
+`--secondary-user --secondary-pass` + `-file` + env `CB_SECONDARY_USER/PASS`.
+`resolveSecondary` returns primary pair itself when unset. Chart:
+`couchbase.secondary{Username,Password,ExistingSecret,CredentialsDir}`, own Secret, mount
+`/etc/observer/secondary-credentials`. Observer login only, app creds untouched.
+
 ## v0.6.0: live credential reload (2026-12-28, #51)
 
 Poll loop moved `main()` -> `loop` type (`loop.go`, `tick`), unit-testable with fake clock +

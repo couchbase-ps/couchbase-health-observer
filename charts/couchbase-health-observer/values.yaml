@@ -47,6 +47,12 @@ couchbase:
   # /vault/secrets with the Vault Agent Injector. The files are named after
   # usernameKey and passwordKey. When set, no Secret is created or mounted.
   credentialsDir: ""
+  # Login of the observer on the secondary cluster. Empty means the credentials
+  # above. The keys are usernameKey and passwordKey here too.
+  secondaryUsername: ""
+  secondaryPassword: ""
+  secondaryExistingSecret: ""
+  secondaryCredentialsDir: ""
 
 detector:
   interval: 5s

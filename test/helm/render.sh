@@ -65,6 +65,30 @@ hasnot "$INJECTED" 'mountPath: /etc/observer/credentials' "credentialsDir must m
 has "$INJECTED" '--user-file=/vault/secrets/username'
 has "$INJECTED" '--pass-file=/vault/secrets/password'
 
+hasnot "$DEFAULT" '--secondary-user' "the secondary uses the primary credentials by default"
+hasnot "$DEFAULT" 'secondary-credentials'
+
+DR="$(helm template observer "$CHART" --namespace default \
+  --set couchbase.secondaryExistingSecret=dr-creds)"
+has "$DR" 'secretName: dr-creds'
+has "$DR" 'mountPath: /etc/observer/secondary-credentials'
+has "$DR" '--secondary-user-file=/etc/observer/secondary-credentials/username'
+has "$DR" '--secondary-pass-file=/etc/observer/secondary-credentials/password'
+
+DR_INLINE="$(helm template observer "$CHART" --namespace default \
+  --set couchbase.secondaryUsername=obs-dr --set couchbase.secondaryPassword=dr-s3cret)"
+has "$DR_INLINE" 'name: observer-couchbase-health-observer-secondary-credentials'
+has "$DR_INLINE" 'secretName: observer-couchbase-health-observer-secondary-credentials'
+grep -Eq '^ *- --.*dr-s3cret' <<<"$DR_INLINE" && fail "the secondary password must never reach the args"
+
+DR_INJECTED="$(helm template observer "$CHART" --namespace default \
+  --set couchbase.secondaryCredentialsDir=/vault/secondary)"
+has "$DR_INJECTED" '--secondary-pass-file=/vault/secondary/password'
+hasnot "$DR_INJECTED" 'secondary-credentials'
+
+helm template observer "$CHART" --set couchbase.secondaryUsername=obs-dr >/dev/null 2>&1 \
+  && fail "a secondary user without a password must be refused"
+
 CSI="$(helm template observer "$CHART" --namespace default \
   --set 'extraVolumes[0].name=vault' --set 'extraVolumes[0].csi.driver=secrets-store.csi.k8s.io' \
   --set 'extraVolumeMounts[0].name=vault' --set 'extraVolumeMounts[0].mountPath=/vault/secrets')"

@@ -5,6 +5,9 @@
 {{- $credentialsDir := include "observer.credentialsDir" . -}}
 {{- $webhookDir := include "observer.webhookCredentialsDir" . -}}
 {{- $mountCredentials := not .Values.couchbase.credentialsDir -}}
+{{- $secondary := eq (include "observer.hasSecondaryCredentials" .) "true" -}}
+{{- $secondaryDir := include "observer.secondaryCredentialsDir" . -}}
+{{- $mountSecondary := and $secondary (not .Values.couchbase.secondaryCredentialsDir) -}}
 {{- $mountWebhook := eq (include "observer.mountsWebhookSecret" .) "true" -}}
 {{- $webhookExternal := or .Values.webhook.existingSecret .Values.webhook.credentialsDir -}}
 {{- if and $webhook .Values.webhook.headers .Values.webhook.headersKey -}}
@@ -67,6 +70,10 @@ spec:
             # Files, so a rotated Secret reaches the running process.
             - --user-file={{ $credentialsDir }}/{{ .Values.couchbase.usernameKey }}
             - --pass-file={{ $credentialsDir }}/{{ .Values.couchbase.passwordKey }}
+            {{- if $secondary }}
+            - --secondary-user-file={{ $secondaryDir }}/{{ .Values.couchbase.usernameKey }}
+            - --secondary-pass-file={{ $secondaryDir }}/{{ .Values.couchbase.passwordKey }}
+            {{- end }}
             - --critical={{ .Values.couchbase.criticalServices }}
             - --addr=:{{ .Values.service.port }}
             - --interval={{ .Values.detector.interval }}
@@ -134,11 +141,16 @@ spec:
               port: http
             initialDelaySeconds: {{ .Values.readinessProbe.initialDelaySeconds }}
             periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
-          {{- if or $mountCredentials $mountWebhook $caSecret (and $webhook $webhookCaSecret) .Values.extraVolumeMounts }}
+          {{- if or $mountCredentials $mountSecondary $mountWebhook $caSecret (and $webhook $webhookCaSecret) .Values.extraVolumeMounts }}
           volumeMounts:
             {{- if $mountCredentials }}
             - name: credentials
               mountPath: {{ $credentialsDir }}
+              readOnly: true
+            {{- end }}
+            {{- if $mountSecondary }}
+            - name: secondary-credentials
+              mountPath: {{ $secondaryDir }}
               readOnly: true
             {{- end }}
             {{- if $mountWebhook }}
@@ -164,12 +176,17 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-      {{- if or $mountCredentials $mountWebhook $caSecret (and $webhook $webhookCaSecret) .Values.extraVolumes }}
+      {{- if or $mountCredentials $mountSecondary $mountWebhook $caSecret (and $webhook $webhookCaSecret) .Values.extraVolumes }}
       volumes:
         {{- if $mountCredentials }}
         - name: credentials
           secret:
             secretName: {{ include "observer.secretName" . }}
+        {{- end }}
+        {{- if $mountSecondary }}
+        - name: secondary-credentials
+          secret:
+            secretName: {{ include "observer.secondarySecretName" . }}
         {{- end }}
         {{- if $mountWebhook }}
         - name: webhook-credentials

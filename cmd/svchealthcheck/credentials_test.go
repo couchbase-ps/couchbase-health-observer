@@ -45,3 +45,37 @@ func TestResolvePairReportsEitherSide(t *testing.T) {
 		t.Error("bad password file accepted")
 	}
 }
+
+func TestResolveSecondary(t *testing.T) {
+	t.Setenv("CB_SECONDARY_USER", "")
+	t.Setenv("CB_SECONDARY_PASS", "")
+	primary, err := resolvePrimary("obs", "one", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	same, err := resolveSecondary(primary, "", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same != primary {
+		t.Error("nothing set: want the primary pair itself, so one reload covers both clusters")
+	}
+
+	own, err := resolveSecondary(primary, "obs-dr", "two", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := own.authenticator(); a.Username != "obs-dr" || a.Password != "two" {
+		t.Errorf("authenticator = %q/%q, want the secondary pair", a.Username, a.Password)
+	}
+
+	for want, in := range map[string][2]string{
+		"secondary credentials need a user and a password: password is missing": {"obs-dr", ""},
+		"secondary credentials need a user and a password: user is missing":     {"", "two"},
+	} {
+		if _, err := resolveSecondary(primary, in[0], in[1], "", ""); err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+}

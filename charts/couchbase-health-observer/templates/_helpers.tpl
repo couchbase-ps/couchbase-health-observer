@@ -109,6 +109,25 @@ is a failure that only shows up during a live switch. rbac.namespaces overrides.
 {{- default "/etc/observer/credentials" .Values.couchbase.credentialsDir -}}
 {{- end -}}
 
+{{/* The secondary cluster uses the primary credentials unless one of these is set. */}}
+{{- define "observer.hasSecondaryCredentials" -}}
+{{- if or .Values.couchbase.secondaryCredentialsDir .Values.couchbase.secondaryExistingSecret .Values.couchbase.secondaryUsername .Values.couchbase.secondaryPassword -}}true
+{{- end -}}
+{{- end -}}
+
+{{- define "observer.createsSecondarySecret" -}}
+{{- if and (eq (include "observer.hasSecondaryCredentials" .) "true") (not .Values.couchbase.secondaryCredentialsDir) (not .Values.couchbase.secondaryExistingSecret) -}}true
+{{- end -}}
+{{- end -}}
+
+{{- define "observer.secondarySecretName" -}}
+{{- default (printf "%s-secondary-credentials" (include "observer.fullname" .)) .Values.couchbase.secondaryExistingSecret -}}
+{{- end -}}
+
+{{- define "observer.secondaryCredentialsDir" -}}
+{{- default "/etc/observer/secondary-credentials" .Values.couchbase.secondaryCredentialsDir -}}
+{{- end -}}
+
 {{- define "observer.webhookCredentialsDir" -}}
 {{- default "/etc/observer/webhook-credentials" .Values.webhook.credentialsDir -}}
 {{- end -}}
