@@ -12,7 +12,13 @@
    `switch held: secondary not ready`) and retried next tick.
 4. On switch: the observer patches `cb-conn.connstring` to the secondary and
    `rollout restart`s the configured Deployments. Apps reconnect on restart.
-   `observer_failover_total` increments; `observer_active_region` flips.
+   `observer_failover_total` increments; `observer_active_region` flips. Both change
+   when the first ConfigMap moves.
+5. If a target cannot move (RBAC, missing object), the others still do and the observer
+   retries each tick while the primary is `DOWN`. `observer_target_converged` is `0` for
+   the target that is behind, and `ObserverTargetBehind` fires after 2 min. If the primary
+   recovers first, the retries stop: fix the target and finish the switch by hand, or fail
+   back.
 
 ## Manual failback (operator-driven — never automatic)
 After the primary recovers to healthy:
@@ -26,7 +32,8 @@ After the primary recovers to healthy:
     # 3. Roll the apps so they reconnect to the primary.
     kubectl rollout restart deployment/mock-app
 
-    # 4. If the observer holds long-lived SDK connections to a rebuilt primary, roll it too.
+    # 4. Always restart the observer: it still counts the switch as done, so it watches
+    #    the secondary and does not switch again until it starts fresh.
     kubectl rollout restart deployment/observer
 
 Failback is manual by design: the operator decides when the primary is trustworthy.

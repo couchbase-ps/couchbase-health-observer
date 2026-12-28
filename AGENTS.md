@@ -23,6 +23,7 @@ Two actuators, picked by `--actuators` (`k8s`, `webhook`, `k8s,webhook`; empty =
 - `DEGRADED` = healthy for state machine (resets DOWN timer). SDK cannot see failover state: "don't react to transient blips" lives in **consumer** (`FailoverDelay`), not in snapshot.
 - DOWN gets a **cause** (`cause.go`, `Evaluate`): TCP dial of failing critical nodes (dead node decides) + SDK typed error via `WaitUntilReady` + `stopOnConnectionError` retry strategy (per cluster; SDK logger is global, never parse it). `dns refused timeout tls auth bucket other`. Metric `observer_connection_error{cluster,cause}`.
 - `tls`/`auth` cause = **`UNKNOWN`**, not DOWN: observer own problem, NEVER switch. Primary: countdown reset (UP is invisible while rejected, short outages would add up), no `observer_couchbase_up` series. Secondary: switch held. HTTP 200. Alert `ObserverRejectedByCluster`.
+- Partial switch: `observer_active_region` + `observer_failover_total` move at FIRST patched ConfigMap, once per switch (`loop.moved`). `observer_target_converged{kind,target_namespace,target_name}` = per-target truth. Latch + probe target still wait for full convergence.
 - One check <= 2x `probe-timeout`: pings parallel, then diagnosis.
 - Endpoint `/health/couchbase` returns detailed JSON report (`reachable` = count, `unreachable` = hosts, `reason`, shape in `pkg/svchealth/types.go`); HTTP 503 when global DOWN, else 200.
 

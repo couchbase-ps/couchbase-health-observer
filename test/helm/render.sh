@@ -191,7 +191,7 @@ MON="$(helm template observer "$CHART" --namespace default \
   --set monitoring.prometheusRule.job=cb-observer)"
 has "$MON" 'kind: PrometheusRule'
 has "$MON" 'kind: ServiceMonitor'
-for alert in ObserverAbsent ObserverLoopStalled CouchbaseSustainedDown ObserverRejectedByCluster ObserverActuationErrors ObserverSecondaryNotReady ObserverSwitchHeldSecondaryDown; do
+for alert in ObserverAbsent ObserverLoopStalled CouchbaseSustainedDown ObserverRejectedByCluster ObserverActuationErrors ObserverTargetBehind ObserverSecondaryNotReady ObserverSwitchHeldSecondaryDown; do
   has "$MON" "alert: $alert"
 done
 has "$MON" 'up{job="cb-observer"} == 0'

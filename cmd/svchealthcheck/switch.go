@@ -61,6 +61,12 @@ func refStrings(refs []actuator.Ref) []string {
 	return out
 }
 
+// switchOutcome is what one runSwitch call achieved.
+type switchOutcome struct {
+	Latch bool // the switch is done: the state machine may stop asking for it
+	Moved bool // at least one ConfigMap moved, so the apps start to use the secondary
+}
+
 // runSwitch performs every enabled actuation for one switch decision and
 // reports whether the state machine may latch (stop asking for a switch).
 //
@@ -91,18 +97,19 @@ func refStrings(refs []actuator.Ref) []string {
 // not move anything (disabled, or itself errored), it stays silent: the
 // webhook_failed/actuation_error lines already tell the whole story, and
 // claiming a Kubernetes switch that did not happen would not.
-func runSwitch(ctx context.Context, d switchDeps, info switchInfo, ev notify.Event) bool {
-	latch := true
+func runSwitch(ctx context.Context, d switchDeps, info switchInfo, ev notify.Event) switchOutcome {
+	out := switchOutcome{Latch: true}
 	k8sMoved := false // true once the Kubernetes actuator has actually moved the applications (switched or already-there no-op)
 	if d.Act != nil {
-		switched, err := d.Act.Switch(ctx)
+		res, err := d.Act.Switch(ctx)
+		out.Moved = res.Patched > 0 || (err == nil && res.Switched)
+		setTargets(res.Targets)
 		switch {
 		case err != nil:
 			metrics.FailoverErrors.Inc()
 			d.Log.Error("actuation_error", "err", err)
-			latch = false
-		case switched:
-			metrics.FailoverTotal.Inc()
+			out.Latch = false
+		case res.Switched:
 			metrics.LastActuationSuccess.Set(float64(time.Now().Unix()))
 			d.Log.Info("switched", "from", info.FromDisp, "to", info.ToDisp,
 				"secondary_conn", info.SecondaryConn, "primary_nodes", info.PrimaryNodes)
@@ -122,7 +129,7 @@ func runSwitch(ctx context.Context, d switchDeps, info switchInfo, ev notify.Eve
 			metrics.WebhookTotal.WithLabelValues("error").Inc()
 			switch {
 			case d.Act == nil:
-				latch = false
+				out.Latch = false
 			case k8sMoved:
 				d.Log.Warn("webhook_dropped", "active_region", info.ToDisp, "err", err.Error())
 			}
@@ -131,5 +138,16 @@ func runSwitch(ctx context.Context, d switchDeps, info switchInfo, ev notify.Eve
 			metrics.WebhookLastSuccess.Set(float64(time.Now().Unix()))
 		}
 	}
-	return latch
+	return out
+}
+
+// setTargets reports where each switch target stands.
+func setTargets(targets []actuator.Target) {
+	for _, t := range targets {
+		v := 0.0
+		if t.Converged {
+			v = 1.0
+		}
+		metrics.TargetConverged.WithLabelValues(t.Kind, t.Ref.Namespace, t.Ref.Name).Set(v)
+	}
 }

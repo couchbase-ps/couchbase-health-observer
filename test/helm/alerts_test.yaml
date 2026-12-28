@@ -58,6 +58,22 @@ tests:
         alertname: ObserverSwitchHeldSecondaryDown
         exp_alerts: []
 
+  - name: a target that stays behind in a partial switch fires ObserverTargetBehind
+    interval: 30s
+    input_series:
+      - series: observer_target_converged{job="observer",instance="a",kind="ConfigMap",target_namespace="app-a",target_name="cb-conn"}
+        values: 1x20
+      - series: observer_target_converged{job="observer",instance="a",kind="ConfigMap",target_namespace="app-b",target_name="cb-conn"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ObserverTargetBehind
+        exp_alerts:
+          - exp_labels: {severity: critical, job: observer, instance: a, kind: ConfigMap, target_namespace: app-b, target_name: cb-conn}
+            exp_annotations:
+              summary: "ConfigMap app-b/cb-conn did not move to the secondary cluster"
+              description: "The switch is partial: other targets moved. The observer retries while the primary is DOWN. If the primary is back, finish the switch or fail back by hand."
+
   - name: an unreachable cluster fires CouchbaseSustainedDown, not ObserverRejectedByCluster
     interval: 30s
     input_series:

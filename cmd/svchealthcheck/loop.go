@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,7 @@ type loop struct {
 
 	causes      causeLog
 	onSecondary bool                // the secondary is the active cluster
+	moved       bool                // a switch moved at least one ConfigMap, maybe not all
 	lastStatus  string              // empty forces INFO on the first tick
 	lastHosts   map[string]struct{} // nil until the first round is seen
 }
@@ -56,6 +58,28 @@ func (l *loop) current() clusterRef {
 		return l.secondary
 	}
 	return l.primary
+}
+
+// seed sets the switch metrics from what the ConfigMaps said at startup. stale lists
+// the ones that are not on the secondary. When only some are, an earlier instance
+// stopped in the middle of a switch and counted it already.
+func (l *loop) seed(alreadySwitched bool, stale []actuator.Ref) {
+	l.moved = alreadySwitched || (len(stale) > 0 && len(stale) < len(l.cmRefs))
+	if !l.moved {
+		metrics.ActiveRegion.WithLabelValues(l.primary.Region).Set(1)
+		return
+	}
+	l.setActiveSecondary()
+	targets := make([]actuator.Target, 0, len(l.cmRefs))
+	for _, ref := range l.cmRefs {
+		targets = append(targets, actuator.Target{Kind: "ConfigMap", Ref: ref, Converged: !slices.Contains(stale, ref)})
+	}
+	setTargets(targets)
+}
+
+func (l *loop) setActiveSecondary() {
+	metrics.ActiveRegion.WithLabelValues(l.primary.Region).Set(0)
+	metrics.ActiveRegion.WithLabelValues(l.secondary.Region).Set(1)
 }
 
 // followSecondary moves EVERYTHING that names or reads a cluster in one go:
@@ -225,13 +249,21 @@ func (l *loop) trySwitch(ctx context.Context, rep svchealth.Report, secStatus, p
 	info := switchInfo{FromDisp: l.primary.Disp, ToDisp: l.secondary.Disp, SecondaryConn: l.secondary.Conn, PrimaryNodes: primaryNodes}
 	// runSwitch's bool follows whichever path can actually move the
 	// applications (k8s alone when enabled, else the webhook), so one
-	// gate covers the state machine latch and the active-region flip.
-	if !runSwitch(ctx, l.deps, info, ev) {
+	// gate covers the state machine latch and the probe target.
+	out := runSwitch(ctx, l.deps, info, ev)
+	// The first ConfigMap that moves IS the failover for its apps, so report it even
+	// when another target is stuck. The retries belong to the same switch.
+	if out.Moved && !l.moved {
+		l.moved = true
+		metrics.FailoverTotal.Inc()
+	}
+	if out.Moved || out.Latch {
+		l.setActiveSecondary()
+	}
+	if !out.Latch {
 		return
 	}
 	l.machine.MarkSwitched()
-	metrics.ActiveRegion.WithLabelValues(l.primary.Region).Set(0)
-	metrics.ActiveRegion.WithLabelValues(l.secondary.Region).Set(1)
 	if l.dryRun {
 		// A dry run patched nothing, so the apps still read the primary.
 		// Health must describe the cluster they use, not the one this

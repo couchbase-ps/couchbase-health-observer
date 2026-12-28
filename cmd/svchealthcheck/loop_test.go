@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -51,7 +53,7 @@ type loopFixture struct {
 
 func newLoopFixture(t *testing.T) *loopFixture {
 	t.Helper()
-	for _, v := range []*prometheus.GaugeVec{metrics.CouchbaseUp, metrics.ServiceUp, metrics.ActiveRegion, metrics.ConnectionError, metrics.SecondaryUp} {
+	for _, v := range []*prometheus.GaugeVec{metrics.CouchbaseUp, metrics.ServiceUp, metrics.ActiveRegion, metrics.ConnectionError, metrics.SecondaryUp, metrics.TargetConverged} {
 		v.Reset()
 	}
 	f := &loopFixture{
@@ -345,4 +347,79 @@ func TestLoopAfterSwitchChecksOnlyActive(t *testing.T) {
 	}
 	wantSeries(t, "observer_secondary_up")
 	wantSeries(t, "observer_connection_error")
+}
+
+func twoConfigMaps() []actuator.Ref {
+	return []actuator.Ref{{Namespace: "app-a", Name: "cb-conn"}, {Namespace: "app-b", Name: "cb-conn"}}
+}
+
+func configMapTargets(convergedB bool) []actuator.Target {
+	refs := twoConfigMaps()
+	return []actuator.Target{{Kind: "ConfigMap", Ref: refs[0], Converged: true}, {Kind: "ConfigMap", Ref: refs[1], Converged: convergedB}}
+}
+
+const (
+	targetA = `observer_target_converged{kind="ConfigMap",target_name="cb-conn",target_namespace="app-a"} `
+	targetB = `observer_target_converged{kind="ConfigMap",target_name="cb-conn",target_namespace="app-b"} `
+)
+
+func failoverTotal(t *testing.T) float64 {
+	t.Helper()
+	var n float64
+	if _, err := fmt.Sscanf(strings.Join(series("observer_failover_total"), ""), "observer_failover_total %g", &n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestLoopPartialSwitch(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	f.act.Switched, f.act.Patched, f.act.Targets, f.act.Err = false, 1, configMapTargets(false), errors.New("app-b: forbidden")
+	before := failoverTotal(t)
+	failovers := func() float64 { return failoverTotal(t) - before }
+
+	f.tickAt(0)
+	wantSeries(t, "observer_target_converged")
+	f.tickAt(30)
+	f.tickAt(35) // a retry of the same switch
+	if failovers() != 1 || f.machine.Switched() || f.onSecondary {
+		t.Errorf("partial: failovers=%v latched=%v on secondary=%v", failovers(), f.machine.Switched(), f.onSecondary)
+	}
+	wantSeries(t, "observer_active_region", `observer_active_region{region="region-a"} 0`, `observer_active_region{region="region-b"} 1`)
+	wantSeries(t, "observer_target_converged", targetA+"1", targetB+"0")
+
+	f.act.Switched, f.act.Targets, f.act.Err = true, configMapTargets(true), nil
+	f.tickAt(40)
+	if failovers() != 1 || !f.machine.Switched() || !f.onSecondary {
+		t.Errorf("complete: failovers=%v latched=%v on secondary=%v", failovers(), f.machine.Switched(), f.onSecondary)
+	}
+	wantSeries(t, "observer_target_converged", targetA+"1", targetB+"1")
+}
+
+// The observer restarts in the middle of a switch.
+func TestLoopSeedsPartialSwitch(t *testing.T) {
+	f := newLoopFixture(t)
+	f.cmRefs = twoConfigMaps()
+	f.seed(false, f.cmRefs[1:])
+	wantSeries(t, "observer_active_region", `observer_active_region{region="region-a"} 0`, `observer_active_region{region="region-b"} 1`)
+	wantSeries(t, "observer_target_converged", targetA+"1", targetB+"0")
+
+	before := failoverTotal(t)
+	f.primary.up.Store(false)
+	f.act.Patched, f.act.Targets = 1, configMapTargets(true)
+	f.tickAt(0)
+	f.tickAt(30)
+	if !f.machine.Switched() || failoverTotal(t) != before {
+		t.Errorf("latched=%v, failover count +%v, want the same switch to finish without a new count",
+			f.machine.Switched(), failoverTotal(t)-before)
+	}
+}
+
+func TestLoopSeedsColdStart(t *testing.T) {
+	f := newLoopFixture(t)
+	f.cmRefs = twoConfigMaps()
+	f.seed(false, f.cmRefs)
+	wantSeries(t, "observer_active_region", `observer_active_region{region="region-a"} 1`)
+	wantSeries(t, "observer_target_converged")
 }

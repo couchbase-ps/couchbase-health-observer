@@ -242,6 +242,7 @@ func main() {
 	var cmRefs, depRefs []actuator.Ref
 	var act actuator.Actuator // MUST stay a nil interface when k8s is off: a typed-nil *K8sActuator is not nil
 	alreadySwitched := false
+	var staleRefs []actuator.Ref
 	if acts.K8s {
 		// Required, not merely parsed: an empty list can never converge, so the
 		// loop must not start in that config.
@@ -264,7 +265,6 @@ func main() {
 			Deployments: depRefs, Secondary: *secondary, DryRun: *dryRun,
 		}}
 
-		var staleRefs []actuator.Ref
 		alreadySwitched, staleRefs = reconcileAlreadySwitched(ctx, k8sClient, cmRefs, *configKey, *secondary)
 		switch {
 		case alreadySwitched:
@@ -286,13 +286,6 @@ func main() {
 
 	primaryRegion := regionLabel(*conn)
 	secondaryRegion := regionLabel(*secondary)
-	// When we booted into an already-switched state, the secondary is the active
-	// region; reflect that instead of the default primary=1.
-	if alreadySwitched {
-		metrics.ActiveRegion.WithLabelValues(secondaryRegion).Set(1)
-	} else {
-		metrics.ActiveRegion.WithLabelValues(primaryRegion).Set(1)
-	}
 
 	login := &loginReload{pair: primaryCreds, clusters: []authSetter{cluster}}
 	reload := &reloader{logins: []*loginReload{login}, log: logger, now: time.Now}
@@ -350,6 +343,7 @@ func main() {
 		reload: reload, hb: hb, firstEval: &firstEval,
 		log: logger, now: time.Now,
 	}
+	l.seed(alreadySwitched, staleRefs)
 	// An adopted already-switched state means the secondary is active, so probe
 	// it: staying on the primary would report a dead cluster under the
 	// secondary's name and never see the cluster the apps actually use.
