@@ -67,6 +67,13 @@ for i in $(seq 1 30); do
 done
 [ "$(status)" = "UP" ] || { echo "FAIL: expected UP baseline"; curl -s "$URL"; exit 1; }
 echo "baseline: $(curl -s "$URL")"
+# This stack is observe-only: the loop must report metrics without an actuator.
+for i in $(seq 1 6); do
+  up="$(curl -s "${URL%/health/couchbase}/metrics" | grep '^observer_couchbase_up')"
+  [ "$up" = 'observer_couchbase_up{region="cb-data-1"} 1' ] && break
+  sleep 5
+done
+[ "$up" = 'observer_couchbase_up{region="cb-data-1"} 1' ] || { echo "FAIL: observe-only metrics, got: ${up:-<none>}"; exit 1; }
 
 # Manual demo: stack is up and healthy; hand control to the presenter.
 if [[ "$MODE" == "up" ]]; then cheatsheet; exit 0; fi

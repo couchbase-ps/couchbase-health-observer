@@ -144,7 +144,8 @@ the delivery, so keep `2*probe-timeout + (retries+1)*webhook-timeout + backoff` 
 `observer_sustained_down_seconds`, `observer_active_region{region}`,
 `observer_failover_total`, `observer_failover_errors_total`, `observer_secondary_up`,
 `observer_webhook_total{result}`, `observer_webhook_last_success_timestamp_seconds`.
-Alerts in `deploy/k8s/observer-alerts.yaml`.
+Alerts in `deploy/k8s/observer-alerts.yaml`. Observe-only mode (no actuator) runs the same
+loop and reports the same metrics and logs. It never switches and never calls the webhook.
 
 ### Connection cause
 

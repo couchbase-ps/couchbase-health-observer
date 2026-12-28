@@ -2,6 +2,13 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: observe-only loop (2026-12-28, #55)
+
+Loop always runs. No actuator = no switch, no countdown events, health line `observe only`.
+Heartbeat always set, so liveness follows loop (nil-heartbeat branch gone); `/readyz` waits for
+first check in every mode. Credential reload works here too. Fixes `ObserverLoopStalled` false
+fire. compose e2e asserts `observer_couchbase_up`.
+
 ## v0.6.0: UNKNOWN status (2026-12-28, #54)
 
 `Evaluate`: cause tls/auth -> `StatusUnknown`. UNKNOWN resets the DOWN

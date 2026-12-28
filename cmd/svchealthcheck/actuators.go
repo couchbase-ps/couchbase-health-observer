@@ -6,15 +6,15 @@ import (
 )
 
 // Actuators is the set of actions the observer performs on a switch decision.
-// The zero value performs none, which is observe-only mode: the health endpoint
-// is served and no poll loop runs. Because the flag value IS the set, "active
+// The zero value performs none, which is observe-only mode: the poll
+// loop reports metrics and logs and never switches. Because the flag value IS the set, "active
 // but nothing configured" cannot be expressed.
 type Actuators struct {
 	K8s     bool // patch the connstring ConfigMap and roll the dependent Deployments
 	Webhook bool // POST the switch request to an external endpoint
 }
 
-// Any reports whether at least one actuator is enabled (i.e. run the loop).
+// Any reports whether at least one actuator is enabled (i.e. a switch is possible).
 func (a Actuators) Any() bool { return a.K8s || a.Webhook }
 
 // List renders the enabled actuators in a stable order, for logs and payloads.

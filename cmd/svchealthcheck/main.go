@@ -2,8 +2,8 @@
 // at least one actuator is enabled, drives a region switch after the cluster
 // stays DOWN past FailoverDelay.
 //
-//	--actuators empty (default): serve GET /health/couchbase only.
-//	--actuators=k8s:             also run a poll loop -> state machine -> Kubernetes actuator.
+//	--actuators empty (default): serve GET /health/couchbase and run a poll loop for metrics and logs.
+//	--actuators=k8s:             also drive the state machine -> Kubernetes actuator.
 //	--actuators=webhook:         also POST the switch request to an external endpoint.
 //
 // The two actuators combine, e.g. --actuators=k8s,webhook. The Kubernetes
@@ -185,12 +185,7 @@ func main() {
 	activeProber := svchealth.NewActiveProber(prober)
 	crit := strings.Split(*critical, ",")
 
-	// Heartbeat is only meaningful when the poll loop runs (there is a loop to
-	// stall). Observe-only keeps it nil -> liveness is a static 200.
-	var hb *probes.Heartbeat
-	if acts.Any() {
-		hb = &probes.Heartbeat{}
-	}
+	hb := &probes.Heartbeat{}
 	var firstEval atomic.Bool // set true after the first health evaluation completes
 
 	// K8s client is needed by the readiness check and the actuator, so it is
@@ -231,11 +226,6 @@ func main() {
 		logger.Info("startup", "mode", modeLabel, "critical", *critical, "addr", *addr)
 		log.Fatal(http.ListenAndServe(*addr, mux))
 	}()
-
-	if !acts.Any() {
-		firstEval.Store(true) // observe-only: ready as soon as the server is up
-		select {}             // just serve
-	}
 
 	// Cluster identities for the logs: a fixed role (primary = --conn, secondary
 	// = --secondary-conn) plus the addresses (all hosts, scheme+port stripped).

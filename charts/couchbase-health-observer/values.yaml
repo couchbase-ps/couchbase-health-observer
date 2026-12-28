@@ -24,7 +24,7 @@ serviceAccount:
   annotations: {}
 
 # What the observer does when a switch is due.
-#   ""            observe only, serve /health/couchbase, actuate nothing
+#   ""            observe only: health, metrics and logs, actuate nothing
 #   k8s           patch the target ConfigMaps and roll the target Deployments
 #   webhook       POST the switch request to webhook.url
 #   k8s,webhook   both
