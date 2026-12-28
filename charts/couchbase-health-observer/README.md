@@ -118,9 +118,14 @@ podAnnotations:
   vault.hashicorp.com/agent-inject-secret-password: secret/data/observer
   vault.hashicorp.com/agent-inject-template-password: |
     {{- with secret "secret/data/observer" -}}{{ .Data.data.password }}{{- end -}}
+  vault.hashicorp.com/template-static-secret-render-interval: 30s
 couchbase:
   credentialsDir: /vault/secrets
 ```
+
+The last annotation sets how often the agent reads a static secret again. The Vault default
+is 5 minutes. After a rotation, a new connection cannot log in during that time: the status
+is then `UNKNOWN`. Tested with the Vault Helm chart and the Agent Injector.
 
 **Vault CSI provider.** Mount the volume with `extraVolumes` and `extraVolumeMounts`, and
 point `couchbase.credentialsDir` at the mount path.
