@@ -292,7 +292,8 @@ func main() {
 		metrics.ActiveRegion.WithLabelValues(primaryRegion).Set(1)
 	}
 
-	var secondaryProber *svchealth.GocbProber
+	primaryRef := clusterRef{Role: "primary", Disp: primaryDisp, Region: primaryRegion, Conn: *conn, Prober: prober}
+	secondaryRef := clusterRef{Role: "secondary", Disp: secondaryDisp, Region: secondaryRegion, Conn: *secondary}
 	if *secondary != "" {
 		if sc, err := gocb.Connect(*secondary, gocb.ClusterOptions{
 			Authenticator:  primaryCreds.authenticator(),
@@ -300,36 +301,9 @@ func main() {
 		}); err == nil {
 			sb := sc.Bucket(*bucket)
 			_ = sb.WaitUntilReady(5*time.Second, nil)
-			secondaryProber = &svchealth.GocbProber{Cluster: sc, Bucket: sb, Timeout: *probeTimeout}
+			secondaryRef.Prober = &svchealth.GocbProber{Cluster: sc, Bucket: sb, Timeout: *probeTimeout}
 		} else {
 			logger.Warn("secondary_connect_failed", "err", err)
-		}
-	}
-
-	activeRole, activeDisp, activeRegion := "primary", primaryDisp, primaryRegion
-	lastStatus := ""                  // forces INFO on the first tick
-	var lastHosts map[string]struct{} // nil until the first round is seen
-
-	// followSecondary moves EVERYTHING that names or reads a cluster in one go:
-	// the role label, the display name, the couchbase_up label, the probe target
-	// and the cluster-map baseline. Keeping it in one place is the point: a label
-	// that moved without its prober is exactly the bug this fixes. The baseline
-	// must be dropped too, or the next tick diffs the secondary's hosts against
-	// the primary's and reports every primary node as having left the secondary.
-	followSecondary := func() {
-		activeRole, activeDisp, activeRegion = "secondary", secondaryDisp, secondaryRegion
-		activeProber.Set(secondaryProber)
-		lastHosts = nil
-		logger.Info("probe_target", "target", secondaryDisp)
-	}
-	// An adopted already-switched state means the secondary is active, so probe
-	// it: staying on the primary would report a dead cluster under the
-	// secondary's name and never see the cluster the apps actually use.
-	if alreadySwitched {
-		if secondaryProber == nil {
-			logger.Warn("probe_target_unavailable", "want", secondaryDisp, "using", primaryDisp)
-		} else {
-			followSecondary()
 		}
 	}
 
@@ -355,120 +329,31 @@ func main() {
 		}
 	}
 
+	l := &loop{
+		acts: acts, critical: crit,
+		primary: primaryRef, secondary: secondaryRef,
+		active: activeProber, machine: machine,
+		deps:   switchDeps{Act: act, Notifier: notifier, Log: logger},
+		cmRefs: cmRefs, depRefs: depRefs,
+		failoverDelay: *failoverDelay, dryRun: *dryRun,
+		hb: hb, firstEval: &firstEval,
+		log: logger, now: time.Now,
+	}
+	// An adopted already-switched state means the secondary is active, so probe
+	// it: staying on the primary would report a dead cluster under the
+	// secondary's name and never see the cluster the apps actually use.
+	if alreadySwitched {
+		if secondaryRef.Prober == nil {
+			logger.Warn("probe_target_unavailable", "want", secondaryDisp, "using", primaryDisp)
+		} else {
+			l.followSecondary()
+		}
+	}
+
 	ticker := time.NewTicker(*interval)
 	defer ticker.Stop()
 	for range ticker.C {
-		hb.Tick()
-		probeSet, _ := activeProber.Probe(ctx)
-		now := time.Now().UTC()
-		rep := svchealth.Compute(probeSet, crit, now.Format(time.RFC3339))
-		firstEval.Store(true)
-		metrics.LoopLastTick.Set(float64(time.Now().Unix()))
-
-		// DEGRADED counts as up: the critical path is healthy (mirrors /health/couchbase 200).
-		up := 0.0
-		if rep.Status != "DOWN" {
-			up = 1.0
-		}
-		metrics.CouchbaseUp.WithLabelValues(activeRegion).Set(up)
-		for svc, sh := range rep.Services {
-			s := 0.0
-			if sh.Status == "UP" {
-				s = 1.0
-			}
-			metrics.ServiceUp.WithLabelValues(svc).Set(s)
-		}
-		res := machine.Observe(rep.Status)
-		metrics.SustainedDownSeconds.Set(machine.DownSeconds(time.Now()))
-
-		// DEBUG: one summary line per tick. TRACE: the full per-node breakdown
-		// (which node, which service) — the per-endpoint detail lives here, no
-		// separate line-per-ping.
-		nodes := svchealth.ByNode(probeSet)
-		healthy, total := svchealth.NodeSummary(nodes)
-		logger.Debug("cluster_detail", "listening", activeRole, "primary_conn", *conn,
-			"secondary_conn", *secondary, "nodes", fmt.Sprintf("%d/%d", healthy, total))
-		logger.Log(ctx, obslog.LevelTrace, "cluster_nodes", "region", activeRole, "nodes", svchealth.RenderNodes(nodes))
-
-		// Cluster-map delta (INFO added / WARN removed / INFO new map on change).
-		cur := svchealth.HostSet(probeSet)
-		if lastHosts == nil {
-			logger.Info("cluster_map", "nodes", sortedHosts(cur))
-		} else {
-			added, removed := svchealth.DiffHosts(lastHosts, cur)
-			for _, h := range removed {
-				logger.Warn("cluster_map_change", "action", "removed", "host", h, "cluster", activeRole)
-			}
-			for _, h := range added {
-				logger.Info("cluster_map_change", "action", "added", "host", h, "cluster", activeRole)
-			}
-			if len(added)+len(removed) > 0 {
-				logger.Info("cluster_map", "nodes", sortedHosts(cur))
-			}
-		}
-		lastHosts = cur
-
-		// Countdown start: first DOWN of a new window, not yet switched.
-		changed := rep.Status != lastStatus
-		if rep.Status == "DOWN" && changed && !machine.Switched() {
-			logger.Info("failover_countdown_start", "delay", *failoverDelay, "secondary", secondaryDisp, "active_region", activeDisp)
-		}
-
-		// Health line: INFO on change, DEBUG steady. Carries switched + active_region.
-		logger.Log(ctx, healthLevel(changed), "health",
-			"status", rep.Status, "reason", rep.Reason, "switch_required", res.SwitchRequired,
-			"switched", machine.Switched(), "active_region", activeRole,
-			"sustained_down_s", machine.DownSeconds(time.Now()))
-		lastStatus = rep.Status
-
-		if res.SwitchRequired {
-			if *secondary == "" {
-				logger.Warn("switch_skipped", "reason", "secondary_conn_empty")
-				continue
-			}
-			secStatus := "DOWN"
-			if secondaryProber != nil {
-				sp, _ := secondaryProber.Probe(ctx)
-				secStatus = svchealth.Compute(sp, crit, time.Now().UTC().Format(time.RFC3339)).Status
-			}
-			secUp := 0.0
-			if secondaryReady(secStatus) {
-				secUp = 1.0
-			}
-			metrics.SecondaryUp.Set(secUp)
-			if !secondaryReady(secStatus) {
-				logger.Warn("switch_held", "reason", "secondary_not_ready", "secondary_status", secStatus)
-				continue
-			}
-			logger.Info("switch_required", "active_region", activeDisp, "secondary", secondaryDisp)
-			ev := newSwitchEvent(acts, rep.Reason, machine.DownSeconds(time.Now()),
-				notify.Endpoint{Role: "primary", Conn: *conn, Label: primaryRegion, Nodes: strings.Fields(sortedHosts(cur))},
-				notify.Endpoint{Role: "secondary", Conn: *secondary, Label: secondaryRegion, Status: secStatus},
-				cmRefs, depRefs, *dryRun)
-			deps := switchDeps{Act: act, Notifier: notifier, Log: logger}
-			info := switchInfo{FromDisp: primaryDisp, ToDisp: secondaryDisp, SecondaryConn: *secondary, PrimaryNodes: sortedHosts(cur)}
-			// runSwitch's bool follows whichever path can actually move the
-			// applications (k8s alone when enabled, else the webhook), so one
-			// gate covers the state machine latch and the active-region flip.
-			if runSwitch(ctx, deps, info, ev) {
-				machine.MarkSwitched()
-				metrics.ActiveRegion.WithLabelValues(primaryRegion).Set(0)
-				metrics.ActiveRegion.WithLabelValues(secondaryRegion).Set(1)
-				if *dryRun {
-					// A dry run patched nothing, so the apps still read the primary.
-					// Health must describe the cluster they use, not the one this
-					// tick only pretended to move to.
-					logger.Info("probe_target_held", "reason", "dry_run", "using", primaryDisp)
-				} else {
-					// The primary is not probed any more, so leaving its couchbase_up
-					// series behind would pin it at 0 forever and keep
-					// CouchbaseSustainedDown firing about a cluster nobody watches.
-					// observer_active_region is what reports the switch itself.
-					metrics.CouchbaseUp.DeleteLabelValues(primaryRegion)
-					followSecondary()
-				}
-			}
-		}
+		l.tick(ctx)
 	}
 }
 
