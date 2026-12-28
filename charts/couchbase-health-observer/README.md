@@ -36,7 +36,7 @@ helm install observer ./couchbase-health-observer-0.5.1.tgz \
 ```
 
 Keep your own values file in your own pipeline. The examples in `values-examples/` are
-generic starting points: `actuator.yaml` (full switch), `observe-only.yaml` (passive
+generic starting points: `actuator.yaml` (full switch), `webhook.yaml` (your own pipeline), `observe-only.yaml` (passive
 sensor), `kind.yaml` (the end-to-end test stack).
 
 ## What it renders
@@ -85,6 +85,20 @@ and a switch does not change those: they must work on both clusters.
 A rotated Secret or file reaches the running observer without a restart, on the next loop
 cycle after Kubernetes or the injector updates the file.
 
+### Least-privilege user
+
+Give the observer its own Couchbase user with one role: `data_reader` on the bucket in
+`couchbase.bucket`. This is enough for `kv`, `query`, `search` and `analytics` (tested on
+Couchbase Server 8.0.3).
+
+```bash
+couchbase-cli user-manage -c <node> -u <admin> -p <password> --set --auth-domain local \
+  --rbac-username observer --rbac-password <password> --roles 'data_reader[observer]'
+```
+
+A user without a role on the bucket gives the cause `bucket` and the status `DOWN`, which
+can cause a switch. Check `/health/couchbase` before you enable an actuator.
+
 ### With HashiCorp Vault
 
 **Vault Secrets Operator.** The operator writes a Kubernetes Secret. Point
@@ -117,6 +131,57 @@ For a `couchbases://` connection, give the CA either inline as `tls.caCert` or a
 `tls.existingCaSecret`. The chart mounts it read-only at `/etc/observer/tls` and sets
 `--tls-cert-path` for you. `tls.skipVerify` exists for a lab and logs a warning at
 startup. The webhook CA works the same way at `/etc/observer/webhook-ca`.
+
+## Critical services
+
+`couchbase.criticalServices` lists the services your applications cannot work without. The
+default is `kv`. The names are `kv`, `query`, `search` and `analytics`.
+
+| Service state | In the list | Not in the list |
+|---|---|---|
+| one endpoint unreachable | `DOWN`, the failover countdown starts | `DEGRADED`, no switch |
+| service not on the cluster | `DOWN` | ignored |
+
+Add a service only when its loss alone justifies a switch, and only when both clusters
+run it. A secondary without a critical service is `DOWN`, so the switch stays on hold.
+
+## Webhook
+
+`values-examples/webhook.yaml` sends the switch request to your own endpoint, with the
+token in a Secret. The body is JSON:
+
+```json
+{
+  "event": "switch_required",
+  "sent_at": "2026-12-28T12:00:00Z",
+  "attempt": 1,
+  "reason": "critical service \"kv\" has 3/3 endpoint(s) unreachable",
+  "sustained_down_s": 150,
+  "from": {"role": "primary", "conn": "couchbase://region-a-srv.region-a.svc", "label": "region-a", "nodes": ["10.0.1.5", "10.0.1.6", "10.0.1.7"]},
+  "to": {"role": "secondary", "conn": "couchbase://region-b-srv.region-b.svc", "label": "region-b", "status": "UP"},
+  "actuators": ["webhook"],
+  "dry_run": false
+}
+```
+
+`configmaps` and `deployments` are added when the `k8s` actuator is also on. The request
+states the target, `to.conn`. The receiver must do nothing when the applications already
+use it, because a retry or a restart sends the request again. Any 2xx answer counts as
+delivered.
+
+**GitLab pipeline trigger.** Use the URL form with the ref in the path:
+
+```text
+https://gitlab.example.com/api/v4/projects/<project id>/ref/main/trigger/pipeline?token=<trigger token>
+```
+
+The job reads the body from the file in `TRIGGER_REQUEST_BODY` (GitLab.com 19.7,
+self-managed 19.8) or, with the full request around it, in `TRIGGER_PAYLOAD`. The GitLab
+documentation shows this token only in the URL or a form field, not in a header. The URL is
+a container argument, so the token is visible in the pod spec and in the Helm release. The
+observer removes it from its logs. If that is not acceptable, put an endpoint that takes a
+header in front of GitLab. See the
+[GitLab documentation](https://docs.gitlab.com/ci/triggers/).
 
 ## RBAC
 

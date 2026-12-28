@@ -122,6 +122,10 @@ Use files on Kubernetes: the chart does, and its README covers HashiCorp Vault.
 the primary ones. Half a pair stops the observer at startup. They cover the login of the observer only. The applications read their own credentials,
 and a switch does not change those: they must work on both clusters.
 
+**Role.** `data_reader` on the probed bucket is enough for every service. See the
+[chart README](../charts/couchbase-health-observer/README.md#least-privilege-user), also for
+the critical services and a webhook example.
+
 **Rotation.** The observer reads the files again on every loop cycle and applies a change
 without a restart. Open Couchbase connections stay up, new ones use the new login. A
 missing or empty file keeps the last good value and logs a WARN every 60 s. Two limits:
@@ -131,7 +135,7 @@ missing or empty file keeps the last good value and logs a WARN every 60 s. Two 
 - A new CA certificate still needs a pod restart.
 
 Change the password in Couchbase and in the secret store close together. In between, a new
-connection can fail to log in. Kubernetes refreshes a mounted Secret about once a minute.
+connection can fail to log in: the status is then `UNKNOWN`, and no switch happens. Kubernetes refreshes a mounted Secret about once a minute.
 
 Budget the webhook against the liveness window: a switching tick runs both probes and
 the delivery, so keep `2*probe-timeout + (retries+1)*webhook-timeout + backoff` under

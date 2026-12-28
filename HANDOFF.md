@@ -2,6 +2,13 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: docs (2026-12-28, #58)
+
+Role: `data_reader[bucket]` alone passes kv/query/search/analytics pings (checked, Server
+8.0.3). User without role = cause `bucket`, DOWN. New `values-examples/webhook.yaml`, critical
+services + webhook sections in chart README, per-cause table in runbook. GitLab trigger token
+documented only in URL/form, so it lands in container args: stated in README.
+
 ## v0.6.0: chart CA mount test (2026-12-28, #57)
 
 kind scenario G, release `observer-tls`: `couchbases://` + `tls.caCert` = UP, same release

@@ -1,0 +1,25 @@
+# Webhook only: watch the primary and POST the switch request to your own pipeline.
+# Nothing in Kubernetes is patched, so no RBAC is rendered.
+# Placeholder endpoints, replace them with your own.
+#
+# The token stays in a Secret. The key holds one "Key: Value" header per line:
+#   kubectl create secret generic observer-webhook \
+#     --from-literal=headers='Authorization: Bearer <token>'
+fullnameOverride: observer
+
+actuators: webhook
+
+couchbase:
+  connString: couchbase://region-a-srv.region-a.svc
+  secondaryConnString: couchbase://region-b-srv.region-b.svc
+  bucket: observer
+  criticalServices: kv
+  existingSecret: observer-couchbase
+
+webhook:
+  url: https://automation.example.com/couchbase/switch
+  existingSecret: observer-webhook
+  headersKey: headers
+  # The Secret holds no basic-auth pair.
+  usernameKey: ""
+  passwordKey: ""
