@@ -25,6 +25,14 @@ func NewActiveProber(p Prober) *ActiveProber {
 // Probe calls from the HTTP handler.
 func (a *ActiveProber) Set(p Prober) { a.p.Store(&p) }
 
+// Diagnose forwards to the active target.
+func (a *ActiveProber) Diagnose(ctx context.Context, failing []string) Diagnosis {
+	if d, ok := (*a.p.Load()).(Diagnoser); ok {
+		return d.Diagnose(ctx, failing)
+	}
+	return Diagnosis{}
+}
+
 func (a *ActiveProber) Probe(ctx context.Context) ([]Probe, error) {
 	return (*a.p.Load()).Probe(ctx)
 }

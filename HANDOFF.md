@@ -2,6 +2,15 @@
 
 Running progress so any agent (or human) can continue. Newest entry on top. Update after each step.
 
+## v0.6.0: connection cause (2026-12-28, #53)
+
+`svchealth.Evaluate` = Probe + Compute + `Diagnose` when DOWN. JSON `cause causeHost
+causeDetail`, metric `observer_connection_error`, log `connection_error` (on change, then
+60s; ERROR tls/auth/bucket) + `connection_recovered`. SDK log -> debug (`sdkLogger`),
+`GOCB_VERBOSE` unchanged. First `WaitUntilReady` of a fresh connection can time out, next one
+has the cause. `EACCESS` = `bucket`, NOT auth: SDK cannot tell lost bucket from missing role.
+Verified on gocb 2.13.0. Status unchanged here, see #54.
+
 ## v0.6.0: separate secondary credentials (2026-12-28, #52)
 
 `--secondary-user --secondary-pass` + `-file` + env `CB_SECONDARY_USER/PASS`.

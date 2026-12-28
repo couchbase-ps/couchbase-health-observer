@@ -159,6 +159,8 @@ func main() {
 
 	if os.Getenv("GOCB_VERBOSE") != "" {
 		gocb.SetLogger(gocb.VerboseStdioLogger())
+	} else {
+		gocb.SetLogger(sdkLogger{log: logger})
 	}
 
 	sec, err := buildSecurityConfig(*tlsCertPath, *tlsSkipVerify)
@@ -176,7 +178,7 @@ func main() {
 	b := cluster.Bucket(*bucket)
 	_ = b.WaitUntilReady(5*time.Second, nil)
 
-	prober := &svchealth.GocbProber{Cluster: cluster, Bucket: b, Timeout: *probeTimeout}
+	prober := &svchealth.GocbProber{Cluster: cluster, Bucket: b, Timeout: *probeTimeout, Conn: *conn}
 	// Everything that reports health reads through activeProber: the primary
 	// until a region switch, the secondary after one. Swapping it in one place
 	// keeps the loop, the metrics and /health/couchbase on the same cluster.
@@ -318,7 +320,7 @@ func main() {
 			}
 			sb := sc.Bucket(*bucket)
 			_ = sb.WaitUntilReady(5*time.Second, nil)
-			secondaryRef.Prober = &svchealth.GocbProber{Cluster: sc, Bucket: sb, Timeout: *probeTimeout}
+			secondaryRef.Prober = &svchealth.GocbProber{Cluster: sc, Bucket: sb, Timeout: *probeTimeout, Conn: *secondary}
 		} else {
 			logger.Warn("secondary_connect_failed", "err", err)
 		}

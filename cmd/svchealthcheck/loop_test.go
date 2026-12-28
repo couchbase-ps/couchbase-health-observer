@@ -22,7 +22,10 @@ import (
 type fakeProber struct {
 	up    atomic.Bool
 	calls atomic.Int32
+	diag  svchealth.Diagnosis // what Diagnose reports while up is false
 }
+
+func (f *fakeProber) Diagnose(context.Context, []string) svchealth.Diagnosis { return f.diag }
 
 func newFake(up bool) *fakeProber {
 	f := &fakeProber{}
@@ -46,7 +49,7 @@ type loopFixture struct {
 
 func newLoopFixture(t *testing.T) *loopFixture {
 	t.Helper()
-	for _, v := range []*prometheus.GaugeVec{metrics.CouchbaseUp, metrics.ServiceUp, metrics.ActiveRegion} {
+	for _, v := range []*prometheus.GaugeVec{metrics.CouchbaseUp, metrics.ServiceUp, metrics.ActiveRegion, metrics.ConnectionError} {
 		v.Reset()
 	}
 	f := &loopFixture{
@@ -154,4 +157,31 @@ func TestLoopAdoptsSwitchedState(t *testing.T) {
 	f.followSecondary()
 	f.tickAt(0)
 	wantSeries(t, "observer_couchbase_up", `observer_couchbase_up{region="region-b"} 1`)
+}
+
+func TestLoopReportsCause(t *testing.T) {
+	f := newLoopFixture(t)
+	f.primary.up.Store(false)
+	f.primary.diag = svchealth.Diagnosis{Cause: svchealth.CauseRefused, Host: "10.0.0.1:11210", Detail: "connection refused"}
+	f.tickAt(0)
+	f.tickAt(5)
+	line := "WARN  cluster   Cannot use primary (10.0.0.1): refused on 10.0.0.1:11210: connection refused"
+	if n := strings.Count(f.log.String(), line); n != 1 {
+		t.Errorf("%d lines %q, want 1:\n%s", n, line, f.log.String())
+	}
+	wantSeries(t, "observer_connection_error", `observer_connection_error{cause="refused",cluster="primary"} 1`)
+
+	f.primary.diag = svchealth.Diagnosis{Cause: svchealth.CauseBucket, Detail: "EACCESS: no access"}
+	f.tickAt(10)
+	if !strings.Contains(f.log.String(), "ERROR cluster   Cannot use primary (10.0.0.1): bucket: EACCESS: no access") {
+		t.Errorf("no ERROR line for the bucket cause:\n%s", f.log.String())
+	}
+	wantSeries(t, "observer_connection_error", `observer_connection_error{cause="bucket",cluster="primary"} 1`)
+
+	f.primary.up.Store(true)
+	f.tickAt(15)
+	if !strings.Contains(f.log.String(), "primary (10.0.0.1) is reachable again") {
+		t.Errorf("no recovery line:\n%s", f.log.String())
+	}
+	wantSeries(t, "observer_connection_error")
 }

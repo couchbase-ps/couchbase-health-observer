@@ -18,11 +18,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if now == nil {
 		now = func() string { return time.Now().UTC().Format(time.RFC3339) }
 	}
-	probes, err := h.Prober.Probe(r.Context())
-	if err != nil {
-		probes = nil // treat probe failure as nothing reachable -> DOWN
-	}
-	report := Compute(probes, h.Critical, now())
+	report, _ := Evaluate(r.Context(), h.Prober, h.Critical, now())
 
 	w.Header().Set("Content-Type", "application/json")
 	if report.Status == "DOWN" {

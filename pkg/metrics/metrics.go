@@ -41,6 +41,8 @@ var (
 		"Unix time of the last active-loop iteration (heartbeat age source).")
 	CouchbaseUp = gaugeVec("observer_couchbase_up",
 		"Current DB verdict per region (1=UP, 0=DOWN).", "region")
+	ConnectionError = gaugeVec("observer_connection_error",
+		"Why a cluster is not reachable (1 on the current cause, no series when it is).", "cluster", "cause")
 	ServiceUp = gaugeVec("observer_service_up",
 		"Per-service ping result (1=reachable, 0=not).", "service")
 	SustainedDownSeconds = gauge("observer_sustained_down_seconds",
@@ -60,6 +62,14 @@ var (
 	WebhookLastSuccess = gauge("observer_webhook_last_success_timestamp_seconds",
 		"Unix time of the last successful webhook delivery.")
 )
+
+// SetConnectionError keeps at most one cause per cluster. An empty cause removes it.
+func SetConnectionError(cluster, cause string) {
+	ConnectionError.DeletePartialMatch(prometheus.Labels{"cluster": cluster})
+	if cause != "" {
+		ConnectionError.WithLabelValues(cluster, cause).Set(1)
+	}
+}
 
 // Handler serves the observer's metrics registry.
 func Handler() http.Handler {

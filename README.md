@@ -207,7 +207,12 @@ Every ConfigMap is patched with the same `--config-key`. A target that fails (mi
 ConfigMap, missing RBAC) does not block the others: the observer logs the failure,
 skips only that namespace's Deployments, and retries on its next tick.
 
-Set `GOCB_VERBOSE=1` to enable verbose gocb logging.
+When a critical service is down, the JSON and the log also say why: `cause` is `dns`,
+`refused`, `timeout`, `tls`, `auth`, `bucket` or `other`, with `causeHost` and
+`causeDetail`. See `docs/DEPLOYMENT.md`.
+
+`--log-level debug` includes the Couchbase SDK log. Set `GOCB_VERBOSE=1` for the raw
+verbose SDK log on stderr instead.
 
 With the `k8s` actuator the Kubernetes client uses `KUBECONFIG` if set (local / kind), otherwise
 in-cluster config. The observer ServiceAccount needs `get`/`update` on `configmaps` and

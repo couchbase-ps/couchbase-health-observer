@@ -6,6 +6,7 @@ import "context"
 type Probe struct {
 	Service string // kv | query | search | analytics | management
 	Host    string // node host (no port)
+	Addr    string // host:port, for a TCP check of the endpoint
 	OK      bool   // ping state == Ok
 }
 
