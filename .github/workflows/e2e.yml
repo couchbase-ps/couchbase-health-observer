@@ -60,8 +60,10 @@ jobs:
   # Heaviest job: 6 Couchbase server pods on kind. Proven to fit a standard
   # ubuntu-latest runner (~9m on PR #23). 45m timeout bounds a hang and leaves
   # headroom; watch for occasional resource-driven flakes.
+  # Pinned: ubuntu-latest moved to 26.04, where the Couchbase clusters did not become
+  # Available in kind and the runner was shut down.
   kind-region-switch:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
