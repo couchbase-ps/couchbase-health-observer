@@ -575,9 +575,17 @@ rotate_secret() {
   kubectl create secret generic cb-rotate --from-literal=username=observer-rotate \
     --from-literal=password="$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
-# Without the pause the operator could remove a user it does not manage.
+# The operator removes a user it does not manage. A reconcile that already runs can
+# still do it after the patch, so wait until the operator reports the pause.
 kubectl patch couchbasecluster region-b --namespace region-b \
   --type=merge -p '{"spec":{"paused":true}}'
+PAUSED=""
+for _ in $(seq 1 60); do
+  PAUSED="$(kubectl get couchbasecluster region-b --namespace region-b -o jsonpath='{.status.controlPaused}')"
+  [[ "$PAUSED" == "true" ]] && break
+  sleep 2
+done
+[[ "$PAUSED" == "true" ]] || { echo "FAIL: the operator never paused region-b"; exit 1; }
 rotate_user first-password
 rotate_secret first-password
 helm upgrade --install observer-rotate "$ROOT/charts/couchbase-health-observer" \
@@ -598,6 +606,9 @@ wait_rotate_up() {
   done
   echo "FAIL: $1"
   kubectl logs deployment/observer-rotate --tail=100 || true
+  echo "users on region-b:"
+  kubectl exec --namespace region-b region-b-0000 -c couchbase-server -- couchbase-cli user-manage \
+    -c 127.0.0.1 -u Administrator -p password --list || true
   kill "$PF_ROTATE" 2>/dev/null || true
   exit 1
 }
