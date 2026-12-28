@@ -41,7 +41,7 @@ Metrics: `GET /metrics` (Prometheus). Alerts: `deploy/k8s/observer-alerts.yaml`.
 
 | value | effect |
 |---|---|
-| (empty, default) | observe only: serve `/health/couchbase`, run no loop |
+| (empty, default) | observe only: serve `/health/couchbase`, metrics and logs, never switch |
 | `k8s` | patch every connstring ConfigMap and roll every Deployment named by `--configmap`/`--deployments` |
 | `webhook` | POST the switch request to `--webhook-url`, touch nothing in Kubernetes |
 | `k8s,webhook` | both; the switch latches on the k8s result alone, webhook failure logs an error but never blocks it |

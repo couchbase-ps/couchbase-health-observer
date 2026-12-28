@@ -115,18 +115,18 @@ func (l *loop) tick(ctx context.Context) {
 
 	// Countdown start: first DOWN of a new window, not yet switched.
 	changed := rep.Status != l.lastStatus
-	if rep.Status == "DOWN" && changed && !l.machine.Switched() {
+	if rep.Status == "DOWN" && changed && l.acts.Any() && !l.machine.Switched() {
 		l.log.Info("failover_countdown_start", "delay", l.failoverDelay, "secondary", l.secondary.Disp, "active_region", cluster.Disp)
 	}
 
 	// Health line: INFO on change, DEBUG steady. Carries switched + active_region.
 	l.log.Log(ctx, healthLevel(changed), "health",
 		"status", rep.Status, "reason", rep.Reason, "cause", string(rep.Cause), "switch_required", res.SwitchRequired,
-		"switched", l.machine.Switched(), "active_region", cluster.Role,
+		"switched", l.machine.Switched(), "observe_only", !l.acts.Any(), "active_region", cluster.Role,
 		"sustained_down_s", down)
 	l.lastStatus = rep.Status
 
-	if res.SwitchRequired {
+	if res.SwitchRequired && l.acts.Any() {
 		l.trySwitch(ctx, rep, sortedHosts(cur))
 	}
 }

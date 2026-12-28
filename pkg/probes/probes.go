@@ -37,14 +37,13 @@ func (h *Heartbeat) age(now time.Time) time.Duration {
 }
 
 // Liveness returns a handler that is 200 while the loop is alive and 503 when
-// it has stalled past maxAge. A nil heartbeat (observe-only mode, no loop) is a
-// static 200. Before the first tick (startup grace), it is 200.
+// it has stalled past maxAge. Before the first tick (startup grace), it is 200.
 func Liveness(hb *Heartbeat, maxAge time.Duration, now func() time.Time) http.HandlerFunc {
 	if now == nil {
 		now = time.Now
 	}
 	return func(w http.ResponseWriter, _ *http.Request) {
-		if hb == nil || !hb.ticked() {
+		if !hb.ticked() {
 			w.WriteHeader(http.StatusOK)
 			return
 		}

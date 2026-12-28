@@ -57,7 +57,7 @@ sensor), `kind.yaml` (the end-to-end test stack).
 
 | Value | Effect |
 |---|---|
-| `""` | observe only: serve `/health/couchbase` and the metrics, actuate nothing, need no RBAC |
+| `""` | observe only: check the cluster every `interval`, report it in `/health/couchbase`, the metrics and the logs, actuate nothing, need no RBAC |
 | `k8s` | patch every target ConfigMap and roll every target Deployment |
 | `webhook` | POST the switch request to `webhook.url`, touch nothing in Kubernetes |
 | `k8s,webhook` | both. The latch follows the `k8s` result; a webhook failure logs an error and never blocks the switch |

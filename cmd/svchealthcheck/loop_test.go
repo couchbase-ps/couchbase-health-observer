@@ -252,3 +252,26 @@ func TestLoopRejectionBetweenOutagesNeverSwitches(t *testing.T) {
 		t.Fatal("separate outages of 25 s added up to a switch")
 	}
 }
+
+func TestLoopObserveOnly(t *testing.T) {
+	f := newLoopFixture(t)
+	f.acts = Actuators{}
+	f.primary.up.Store(false)
+	for i := range 721 {
+		f.tickAt(i * 5)
+	}
+	wantSeries(t, "observer_couchbase_up", `observer_couchbase_up{region="region-a"} 0`)
+	wantSeries(t, "observer_loop_last_tick_timestamp_seconds", "observer_loop_last_tick_timestamp_seconds 1.7672292e+09")
+	if f.act.Called {
+		t.Error("observe-only called an actuator")
+	}
+	log := f.log.String()
+	for _, event := range []string{"Countdown", "Switch required", "Switch held"} {
+		if strings.Contains(log, event) {
+			t.Errorf("observe-only logged %q:\n%s", event, log)
+		}
+	}
+	if !strings.Contains(log, "(active; observe only)") {
+		t.Errorf("the DOWN line does not say observe only:\n%s", log)
+	}
+}

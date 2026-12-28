@@ -14,7 +14,7 @@ Full Observer (later phases): health detector → anti-flap state machine (`Fail
 
 Actuator fans out: N connstring ConfigMaps + N Deployments, each ns-qualified (`ns/name`), best effort, retry until all converge. `--namespace` = default for unqualified entries.
 
-Two actuators, picked by `--actuators` (`k8s`, `webhook`, `k8s,webhook`; empty = observe only): `k8s` = ConfigMap patch + Deployment roll; `webhook` = POST switch request (`pkg/notify`).
+Two actuators, picked by `--actuators` (`k8s`, `webhook`, `k8s,webhook`; empty = observe only: same loop, metrics + logs, no switch, no countdown): `k8s` = ConfigMap patch + Deployment roll; `webhook` = POST switch request (`pkg/notify`).
 
 ## Health model (SDK path)
 

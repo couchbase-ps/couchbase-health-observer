@@ -44,15 +44,6 @@ func TestLivenessNeverTickedReturns200(t *testing.T) {
 	}
 }
 
-func TestLivenessObserveModeStatic200(t *testing.T) {
-	h := Liveness(nil, 15*time.Second, fixedClock(time.Unix(1000, 0)))
-	w := httptest.NewRecorder()
-	h(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if w.Code != http.StatusOK {
-		t.Fatalf("code=%d, want 200 (observe mode, nil heartbeat)", w.Code)
-	}
-}
-
 func TestReadinessOKWhenCheckPasses(t *testing.T) {
 	h := Readiness(func(context.Context) error { return nil })
 	w := httptest.NewRecorder()
