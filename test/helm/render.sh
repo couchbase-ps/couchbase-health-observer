@@ -44,18 +44,32 @@ has "$EXTRA" '--gocb-verbose'
 # Step 3: credentials live in a Secret, never in the args.
 has "$DEFAULT" 'kind: Secret'
 has "$DEFAULT" 'name: observer-couchbase-health-observer-credentials'
-has "$DEFAULT" '--user=$(CB_USER)'
-has "$DEFAULT" '--pass=$(CB_PASS)'
+has "$DEFAULT" '--user-file=/etc/observer/credentials/username'
+has "$DEFAULT" '--pass-file=/etc/observer/credentials/password'
+has "$DEFAULT" 'secretName: observer-couchbase-health-observer-credentials'
 hasnot "$DEFAULT" '--pass=password' "the password must never reach the args"
-has "$DEFAULT" 'name: CB_USER'
-has "$DEFAULT" 'name: CB_PASS'
-has "$DEFAULT" 'secretKeyRef'
+hasnot "$DEFAULT" 'secretKeyRef' "credentials are files, not environment"
+hasnot "$DEFAULT" 'subPath' "Kubernetes never updates a subPath mount"
 
 EXISTING="$(helm template observer "$CHART" --namespace default \
   --set couchbase.existingSecret=my-cb-creds --set couchbase.passwordKey=cb-password)"
 hasnot "$EXISTING" 'kind: Secret' "existingSecret must render no Secret"
-has "$EXISTING" 'name: my-cb-creds'
-has "$EXISTING" 'key: cb-password'
+has "$EXISTING" 'secretName: my-cb-creds'
+has "$EXISTING" '--pass-file=/etc/observer/credentials/cb-password'
+
+# A secret manager can write the files itself: no Secret object, no Secret mount.
+INJECTED="$(helm template observer "$CHART" --namespace default \
+  --set couchbase.credentialsDir=/vault/secrets)"
+hasnot "$INJECTED" 'kind: Secret' "credentialsDir must render no Secret"
+hasnot "$INJECTED" 'mountPath: /etc/observer/credentials' "credentialsDir must mount no Secret"
+has "$INJECTED" '--user-file=/vault/secrets/username'
+has "$INJECTED" '--pass-file=/vault/secrets/password'
+
+CSI="$(helm template observer "$CHART" --namespace default \
+  --set 'extraVolumes[0].name=vault' --set 'extraVolumes[0].csi.driver=secrets-store.csi.k8s.io' \
+  --set 'extraVolumeMounts[0].name=vault' --set 'extraVolumeMounts[0].mountPath=/vault/secrets')"
+has "$CSI" 'driver: secrets-store.csi.k8s.io'
+has "$CSI" 'mountPath: /vault/secrets'
 
 WH="$(helm template observer "$CHART" --namespace default \
   --set 'actuators=k8s\,webhook' \
@@ -63,10 +77,31 @@ WH="$(helm template observer "$CHART" --namespace default \
   --set webhook.username=observer --set webhook.password=s3cret \
   --set 'webhook.headers={X-Source: observer}')"
 has "$WH" '--webhook-url=https://ci.example.com/trigger'
-has "$WH" 'name: WEBHOOK_USER'
-has "$WH" 'name: WEBHOOK_PASS'
+has "$WH" '--webhook-user-file=/etc/observer/webhook-credentials/webhook-username'
+has "$WH" '--webhook-pass-file=/etc/observer/webhook-credentials/webhook-password'
+has "$WH" 'mountPath: /etc/observer/webhook-credentials'
 grep -Eq '^ *- --.*s3cret' <<<"$WH" && fail "the webhook password must never reach the args"
 has "$WH" '--webhook-header=X-Source: observer'
+
+# A token-only webhook: the Secret holds headers and no user.
+WH_TOKEN="$(helm template observer "$CHART" --namespace default \
+  --set actuators=webhook --set webhook.url=https://ci.example.com/trigger \
+  --set webhook.existingSecret=ci-token --set webhook.headersKey=headers \
+  --set webhook.usernameKey= --set webhook.passwordKey=)"
+has "$WH_TOKEN" '--webhook-header-file=/etc/observer/webhook-credentials/headers'
+has "$WH_TOKEN" 'secretName: ci-token'
+hasnot "$WH_TOKEN" '--webhook-user-file' "an empty usernameKey means no user"
+
+WH_INJECTED="$(helm template observer "$CHART" --namespace default \
+  --set actuators=webhook --set webhook.url=https://ci.example.com/trigger \
+  --set webhook.credentialsDir=/vault/secrets)"
+has "$WH_INJECTED" '--webhook-pass-file=/vault/secrets/webhook-password'
+hasnot "$WH_INJECTED" 'mountPath: /etc/observer/webhook-credentials'
+
+helm template observer "$CHART" --set actuators=webhook --set webhook.url=https://ci.example.com \
+  --set webhook.existingSecret=ci-token --set webhook.headersKey=headers \
+  --set 'webhook.headers={X-Source: observer}' >/dev/null 2>&1 \
+  && fail "webhook.headers together with webhook.headersKey must be refused"
 
 hasnot "$DEFAULT" '--webhook' "webhook args must not render without the webhook actuator"
 

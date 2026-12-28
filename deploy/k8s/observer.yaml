@@ -157,9 +157,9 @@ spec:
             - --conn=couchbase://region-a-srv.region-a.svc
             - --secondary-conn=couchbase://region-b-srv.region-b.svc
             - --bucket=observer
-            # Kubernetes expands $(VAR) in args, so credentials stay in the Secret.
-            - --user=$(CB_USER)
-            - --pass=$(CB_PASS)
+            # Files, so a rotated Secret reaches the running process.
+            - --user-file=/etc/observer/credentials/username
+            - --pass-file=/etc/observer/credentials/password
             - --critical=kv
             - --addr=:8080
             - --interval=5s
@@ -170,17 +170,6 @@ spec:
             - --configmap=cb-conn
             - --config-key=connstring
             - --deployments=mock-app
-          env:
-            - name: CB_USER
-              valueFrom:
-                secretKeyRef:
-                  name: observer-credentials
-                  key: username
-            - name: CB_PASS
-              valueFrom:
-                secretKeyRef:
-                  name: observer-credentials
-                  key: password
           ports:
             - name: http
               containerPort: 8080
@@ -199,6 +188,10 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
+          volumeMounts:
+            - name: credentials
+              mountPath: /etc/observer/credentials
+              readOnly: true
           resources:
             limits:
               cpu: "1"
@@ -206,3 +199,7 @@ spec:
             requests:
               cpu: 100m
               memory: 128Mi
+      volumes:
+        - name: credentials
+          secret:
+            secretName: observer-credentials

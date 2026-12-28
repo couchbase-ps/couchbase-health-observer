@@ -2,6 +2,14 @@
 {{- $webhook := eq (include "observer.hasWebhookActuator" .) "true" -}}
 {{- $caSecret := include "observer.caSecretName" . -}}
 {{- $webhookCaSecret := include "observer.webhookCaSecretName" . -}}
+{{- $credentialsDir := include "observer.credentialsDir" . -}}
+{{- $webhookDir := include "observer.webhookCredentialsDir" . -}}
+{{- $mountCredentials := not .Values.couchbase.credentialsDir -}}
+{{- $mountWebhook := eq (include "observer.mountsWebhookSecret" .) "true" -}}
+{{- $webhookExternal := or .Values.webhook.existingSecret .Values.webhook.credentialsDir -}}
+{{- if and $webhook .Values.webhook.headers .Values.webhook.headersKey -}}
+{{- fail "set webhook.headers or webhook.headersKey, not both" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -56,9 +64,9 @@ spec:
             - --secondary-conn={{ . }}
             {{- end }}
             - --bucket={{ .Values.couchbase.bucket }}
-            # Kubernetes expands $(VAR) in args, so credentials stay in the Secret.
-            - --user=$(CB_USER)
-            - --pass=$(CB_PASS)
+            # Files, so a rotated Secret reaches the running process.
+            - --user-file={{ $credentialsDir }}/{{ .Values.couchbase.usernameKey }}
+            - --pass-file={{ $credentialsDir }}/{{ .Values.couchbase.passwordKey }}
             - --critical={{ .Values.couchbase.criticalServices }}
             - --addr=:{{ .Values.service.port }}
             - --interval={{ .Values.detector.interval }}
@@ -81,6 +89,15 @@ spec:
             {{- range .Values.webhook.headers }}
             - --webhook-header={{ . }}
             {{- end }}
+            {{- if and .Values.webhook.usernameKey (or .Values.webhook.username $webhookExternal) }}
+            - --webhook-user-file={{ $webhookDir }}/{{ .Values.webhook.usernameKey }}
+            {{- end }}
+            {{- if and .Values.webhook.passwordKey (or .Values.webhook.password $webhookExternal) }}
+            - --webhook-pass-file={{ $webhookDir }}/{{ .Values.webhook.passwordKey }}
+            {{- end }}
+            {{- with .Values.webhook.headersKey }}
+            - --webhook-header-file={{ $webhookDir }}/{{ . }}
+            {{- end }}
             - --webhook-timeout={{ .Values.webhook.timeout }}
             - --webhook-retries={{ .Values.webhook.retries }}
             {{- if $webhookCaSecret }}
@@ -98,40 +115,6 @@ spec:
             {{- end }}
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
-            {{- end }}
-          env:
-            - name: CB_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "observer.secretName" . }}
-                  key: {{ .Values.couchbase.usernameKey }}
-            - name: CB_PASS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "observer.secretName" . }}
-                  key: {{ .Values.couchbase.passwordKey }}
-            {{- if $webhook }}
-            {{- if or .Values.webhook.username .Values.webhook.existingSecret }}
-            - name: WEBHOOK_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "observer.webhookSecretName" . }}
-                  key: {{ .Values.webhook.usernameKey }}
-            {{- end }}
-            {{- if or .Values.webhook.password .Values.webhook.existingSecret }}
-            - name: WEBHOOK_PASS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "observer.webhookSecretName" . }}
-                  key: {{ .Values.webhook.passwordKey }}
-            {{- end }}
-            {{- with .Values.webhook.headersKey }}
-            - name: WEBHOOK_HEADER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "observer.webhookSecretName" $ }}
-                  key: {{ . }}
-            {{- end }}
             {{- end }}
           ports:
             - name: http
@@ -151,8 +134,18 @@ spec:
               port: http
             initialDelaySeconds: {{ .Values.readinessProbe.initialDelaySeconds }}
             periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
-          {{- if or $caSecret (and $webhook $webhookCaSecret) }}
+          {{- if or $mountCredentials $mountWebhook $caSecret (and $webhook $webhookCaSecret) .Values.extraVolumeMounts }}
           volumeMounts:
+            {{- if $mountCredentials }}
+            - name: credentials
+              mountPath: {{ $credentialsDir }}
+              readOnly: true
+            {{- end }}
+            {{- if $mountWebhook }}
+            - name: webhook-credentials
+              mountPath: {{ $webhookDir }}
+              readOnly: true
+            {{- end }}
             {{- if $caSecret }}
             - name: couchbase-ca
               mountPath: /etc/observer/tls
@@ -163,13 +156,26 @@ spec:
               mountPath: /etc/observer/webhook-ca
               readOnly: true
             {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-      {{- if or $caSecret (and $webhook $webhookCaSecret) }}
+      {{- if or $mountCredentials $mountWebhook $caSecret (and $webhook $webhookCaSecret) .Values.extraVolumes }}
       volumes:
+        {{- if $mountCredentials }}
+        - name: credentials
+          secret:
+            secretName: {{ include "observer.secretName" . }}
+        {{- end }}
+        {{- if $mountWebhook }}
+        - name: webhook-credentials
+          secret:
+            secretName: {{ include "observer.webhookSecretName" . }}
+        {{- end }}
         {{- if $caSecret }}
         - name: couchbase-ca
           secret:
@@ -179,6 +185,9 @@ spec:
         - name: webhook-ca
           secret:
             secretName: {{ $webhookCaSecret }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}

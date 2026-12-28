@@ -10,8 +10,8 @@ edit here is lost on the next render. Helm users should install the chart direct
 (`charts/couchbase-health-observer/README.md`); these files exist for teams that do not
 use Helm.
 
-Credentials come from the `observer-credentials` Secret the chart renders, reaching the
-process through `$(CB_USER)` / `$(CB_PASS)` argument expansion. Replace the placeholder
+Credentials come from the `observer-credentials` Secret the chart renders, mounted as
+files at `/etc/observer/credentials`. Replace the placeholder
 values before applying.
 
     kubectl apply -f deploy/k8s/observer.yaml
@@ -54,8 +54,9 @@ decide the latch, same as before.
 A webhook-only observer needs no ServiceAccount permissions at all: it reads no
 ConfigMap and rolls no Deployment.
 
-Credentials belong in a Secret, read from `WEBHOOK_USER`, `WEBHOOK_PASS` and
-`WEBHOOK_HEADER` (one `Key: Value` per line), not in the Deployment args.
+Webhook credentials belong in a Secret mounted as files (`--webhook-user-file`,
+`--webhook-pass-file`, `--webhook-header-file` with one `Key: Value` per line), not in the
+Deployment args.
 
 The webhook payload is declarative: it names the cluster the applications should
 point at in `to.conn`. A receiver must check the live connection string first and

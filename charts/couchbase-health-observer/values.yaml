@@ -43,6 +43,10 @@ couchbase:
   existingSecret: ""
   usernameKey: username
   passwordKey: password
+  # Directory where something else writes the credential files, for example
+  # /vault/secrets with the Vault Agent Injector. The files are named after
+  # usernameKey and passwordKey. When set, no Secret is created or mounted.
+  credentialsDir: ""
 
 detector:
   interval: 5s
@@ -79,9 +83,13 @@ webhook:
   password: ""
   # Set to keep the webhook credentials out of the release.
   existingSecret: ""
+  # Set a key to "" when the Secret does not hold it (a token-only webhook).
   usernameKey: webhook-username
   passwordKey: webhook-password
+  # Same as couchbase.credentialsDir, for the webhook files.
+  credentialsDir: ""
   # Only for a secret held header set, one "Key: Value" per line in that key.
+  # Not together with headers.
   headersKey: ""
   # One "Key: Value" per entry.
   headers: []
@@ -132,6 +140,10 @@ resources:
 
 # Appended verbatim after the generated arguments.
 extraArgs: []
+
+# Extra pod volumes and container mounts, for example a Vault CSI volume.
+extraVolumes: []
+extraVolumeMounts: []
 
 podAnnotations: {}
 podLabels: {}

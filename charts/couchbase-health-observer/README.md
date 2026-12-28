@@ -66,17 +66,42 @@ Failover is automatic, failback is always manual.
 
 ## Credentials
 
-Credentials never reach the container arguments. The chart renders `--user=$(CB_USER)`
-and `--pass=$(CB_PASS)`, and Kubernetes expands `$(VAR)` from the environment, which is
-populated from a Secret.
+Credentials never reach the container arguments or the environment. The chart mounts them
+as files, one value per file, and passes the paths (`--user-file`, `--pass-file`).
 
 - Inline `couchbase.username` and `couchbase.password` put the values in a chart-managed
   Secret, which means they also live in the Helm release history. Fine for evaluation.
 - `couchbase.existingSecret` points at a Secret you create yourself, and wins over the
   inline values. Use it in production, and set `usernameKey` and `passwordKey` to match.
 
-The webhook credentials behave the same way through `webhook.existingSecret`, and the
-observer reads them from `WEBHOOK_USER`, `WEBHOOK_PASS` and `WEBHOOK_HEADER`.
+The webhook credentials behave the same way through `webhook.existingSecret`. For a
+token-only webhook, set `webhook.headersKey` and set `usernameKey` and `passwordKey` to `""`.
+
+### With HashiCorp Vault
+
+**Vault Secrets Operator.** The operator writes a Kubernetes Secret. Point
+`couchbase.existingSecret` at it. Nothing else changes.
+
+**Vault Agent Injector.** The agent writes files into the pod and no Secret exists. Point
+`couchbase.credentialsDir` at them. The file names must match `usernameKey` and
+`passwordKey`:
+
+```yaml
+podAnnotations:
+  vault.hashicorp.com/agent-inject: "true"
+  vault.hashicorp.com/role: observer
+  vault.hashicorp.com/agent-inject-secret-username: secret/data/observer
+  vault.hashicorp.com/agent-inject-template-username: |
+    {{- with secret "secret/data/observer" -}}{{ .Data.data.username }}{{- end -}}
+  vault.hashicorp.com/agent-inject-secret-password: secret/data/observer
+  vault.hashicorp.com/agent-inject-template-password: |
+    {{- with secret "secret/data/observer" -}}{{ .Data.data.password }}{{- end -}}
+couchbase:
+  credentialsDir: /vault/secrets
+```
+
+**Vault CSI provider.** Mount the volume with `extraVolumes` and `extraVolumeMounts`, and
+point `couchbase.credentialsDir` at the mount path.
 
 ## TLS
 
@@ -112,7 +137,8 @@ derivation.
 | `couchbase.criticalServices` | `kv` | Comma-separated. Losing one makes the cluster DOWN. |
 | `couchbase.username`, `couchbase.password` | `Administrator`, `password` | Inline credentials. |
 | `couchbase.existingSecret` | `""` | Wins over the inline credentials. |
-| `couchbase.usernameKey`, `couchbase.passwordKey` | `username`, `password` | Secret keys. |
+| `couchbase.usernameKey`, `couchbase.passwordKey` | `username`, `password` | Secret keys, and the file names. |
+| `couchbase.credentialsDir` | `""` | Directory where something else writes the files. No Secret is created or mounted. |
 | `detector.interval` | `5s` | Probe period. |
 | `detector.probeTimeout` | `2s` | Per-probe timeout. |
 | `detector.failoverDelay` | `150s` | Sustained DOWN before a switch. Anti-flap. |
@@ -129,7 +155,8 @@ derivation.
 | `webhook.url` | `""` | Required when the webhook actuator is on. |
 | `webhook.username`, `webhook.password`, `webhook.existingSecret` | `""` | Webhook credentials. |
 | `webhook.headers` | `[]` | Each entry is `Key: Value`. |
-| `webhook.headersKey` | `""` | Read the header set from a Secret key instead. |
+| `webhook.headersKey` | `""` | Read the header set from a Secret key instead. Not together with `webhook.headers`. |
+| `webhook.credentialsDir` | `""` | Same as `couchbase.credentialsDir`, for the webhook files. |
 | `webhook.timeout`, `webhook.retries` | `3s`, `2` | |
 | `webhook.caCert`, `webhook.existingCaSecret`, `webhook.skipVerify` | `""`, `""`, `false` | Webhook TLS. |
 | `service.type`, `service.port` | `ClusterIP`, `8080` | |
@@ -137,6 +164,7 @@ derivation.
 | `monitoring.prometheusRule.enabled` | `false` | Needs the PrometheusRule CRD. |
 | `monitoring.prometheusRule.job` | `observer` | The scrape job label the alerts select on. |
 | `extraArgs` | `[]` | Appended after the generated arguments. |
+| `extraVolumes`, `extraVolumeMounts` | `[]` | Extra pod volumes and container mounts. |
 | `resources`, `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`, `podLabels` | | Standard. |
 
 ## Labels
